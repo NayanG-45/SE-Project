@@ -16,7 +16,7 @@ const TEAM_OPERATORS = [
   { email: 'lit2025045@iiitl.ac.in', full_name: 'Nayan Gupta', branch: 'LIT', roll: '045' },
   { email: 'lit2025009@iiitl.ac.in', full_name: 'Bikash Kumar Meher', branch: 'LIT', roll: '009' },
   { email: 'lit2025059@iiitl.ac.in', full_name: 'Harsh Doud', branch: 'LIT', roll: '059' },
-  { email: 'lit2025004@iiitl.ac.in', full_name: 'Forensic Operator 004 (LIT)', branch: 'LIT', roll: '004' }
+  { email: 'lit2025004@iiitl.ac.in', full_name: 'Chaitnya Singh Chauhan', branch: 'LIT', roll: '024' }
 ];
 
 async function seed() {
