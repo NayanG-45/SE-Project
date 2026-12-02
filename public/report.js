@@ -1,14 +1,9 @@
 /**
- * NarcoTest Vision (NTV) — Official Forensic Chain-of-Custody Report Engine
+ * NarcoTest Vision (NTV) — Dual-Section Official Forensic Chain-of-Custody Report Engine
  *
- * SPECIFICATION REFERENCE: README.md Section 8 & 9
- * Fetches: GET /api/evidence/:id/verify
- * Renders:
- *  - Authoritative metadata (Case ID, UTC Timestamp, GPS)
- *  - Cryptographic verification seal (Green VERIFIED / Red TAMPERED)
- *  - 3-frame photographic optical evidence strip
- *  - Quantitative colorimetric distance matrix (Delta E 1->2 and 2->3)
- *  - Deterministic clinical prose narrative summary (Zero AI / LLM)
+ * STRICT RULES:
+ * - Zero innerHTML for any DB or AI string; strictly use .textContent.
+ * - Deterministic rule-based summary paragraph (zero AI-generated narrative text).
  */
 
 document.addEventListener('DOMContentLoaded', async () => {
@@ -16,6 +11,12 @@ document.addEventListener('DOMContentLoaded', async () => {
   const errorEl = document.getElementById('report-error');
   const errorMessageEl = document.getElementById('report-error-message');
   const sheetEl = document.getElementById('report-sheet');
+
+  // Auto-expand hash drawer when printing to A4 PDF
+  window.addEventListener('beforeprint', () => {
+    const drawer = document.getElementById('hash-drawer');
+    if (drawer) drawer.open = true;
+  });
 
   const urlParams = new URLSearchParams(window.location.search);
   const caseId = urlParams.get('id');
@@ -27,12 +28,12 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   try {
     const res = await fetch(`/api/evidence/${encodeURIComponent(caseId.trim())}/verify`);
-    
+
     if (!res.ok) {
       if (res.status === 404) {
-        showError(`Evidence record "${escapeHtml(caseId)}" was not found in the forensic vault (HTTP 404).`);
+        showError(`Evidence record "${caseId}" was not found in the forensic vault (HTTP 404).`);
       } else {
-        showError(`Failed to retrieve case record "${escapeHtml(caseId)}" (HTTP ${res.status}).`);
+        showError(`Failed to retrieve case record "${caseId}" (HTTP ${res.status}).`);
       }
       return;
     }
@@ -49,7 +50,6 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     loadingEl.classList.add('hidden');
     sheetEl.classList.remove('hidden');
-
   } catch (err) {
     showError(`Network connection failure or server error: ${err.message}`);
   }
@@ -62,48 +62,129 @@ document.addEventListener('DOMContentLoaded', async () => {
   }
 });
 
-/**
- * Populates all DOM elements in the standalone report sheet.
- *
- * @param {Object} record - Stored evidence record from SQLite
- * @param {Object} verificationResult - Verification payload from /verify
- */
 function populateReport(record, verificationResult) {
-  // 1. Header Identifiers
-  document.getElementById('report-case-id').textContent = record.case_id;
+  // 1. Top Summary Identifiers
+  document.getElementById('report-case-id').textContent = String(record.case_id || '');
+  document.getElementById('report-uploaded-by').textContent = String(record.uploaded_by || 'unknown');
   document.getElementById('report-timestamp').textContent = new Date(record.server_timestamp).toUTCString();
 
-  // 2. Cryptographic Integrity Seal Banner
+  // 2. Cryptographic Integrity & Hash Chain Banner (Strict .textContent)
   const isVerified = verificationResult.status === 'VERIFIED';
+  const chainValid = verificationResult.chain_valid !== false;
   const integrityBanner = document.getElementById('integrity-seal-banner');
   const integrityTitle = document.getElementById('integrity-title');
   const integrityDesc = document.getElementById('integrity-desc');
   const tamperComparison = document.getElementById('tamper-hashes-comparison');
 
+  tamperComparison.textContent = '';
+
   if (isVerified) {
     integrityBanner.className = 'integrity-banner verified';
-    integrityTitle.textContent = 'INTEGRITY VERIFIED (GREEN)';
-    integrityDesc.textContent = `Server recomputed SHA-256 matches stored evidentiary seal byte-for-byte: ${verificationResult.stored_hash}`;
+    integrityTitle.textContent = 'INTEGRITY VERIFIED (GREEN \u2022 CHAIN VALID)';
+    integrityDesc.textContent = 'Canonical SHA-256 seal and previous-record hash chain match byte-for-byte.';
     tamperComparison.classList.add('hidden');
-    tamperComparison.innerHTML = '';
   } else {
     integrityBanner.className = 'integrity-banner tampered';
-    integrityTitle.textContent = 'TAMPERING DETECTED (RED ALERT)';
-    integrityDesc.textContent = 'Cryptographic signature mismatch! SQLite record has been altered or corrupted post-commitment:';
+    integrityTitle.textContent = chainValid
+      ? 'TAMPERING DETECTED (RED ALERT)'
+      : 'TAMPERING DETECTED (RED ALERT \u2022 CHAIN BROKEN)';
+    integrityDesc.textContent = !chainValid
+      ? 'Hash-chain continuity broken or row signature mismatch! Record linkage does not match preceding block:'
+      : 'Cryptographic signature mismatch! Database record has been altered post-commitment:';
     tamperComparison.classList.remove('hidden');
-    tamperComparison.innerHTML = `
-      <div class="tamper-hash-item">
-        <strong>Stored Hash in Vault:</strong>
-        <div style="word-break: break-all; color: var(--warning); margin-top: 2px;">${escapeHtml(verificationResult.stored_hash || '')}</div>
-      </div>
-      <div class="tamper-hash-item">
-        <strong>Recomputed Canonical Hash:</strong>
-        <div style="word-break: break-all; color: var(--danger); margin-top: 2px;">${escapeHtml(verificationResult.computed_hash || '')}</div>
-      </div>
-    `;
+
+    const makeCompareBox = (labelText, hashVal, colorVar) => {
+      const box = document.createElement('div');
+      box.className = 'tamper-hash-item';
+      const strong = document.createElement('strong');
+      strong.textContent = labelText;
+      const val = document.createElement('div');
+      val.style.marginTop = '2px';
+      val.style.color = colorVar;
+      val.textContent = String(hashVal || '');
+      box.appendChild(strong);
+      box.appendChild(val);
+      return box;
+    };
+
+    tamperComparison.appendChild(
+      makeCompareBox('Stored Hash in Vault:', verificationResult.stored_hash, 'var(--warning)')
+    );
+    tamperComparison.appendChild(
+      makeCompareBox('Recomputed Canonical Hash:', verificationResult.computed_hash, 'var(--danger)')
+    );
   }
 
-  // 3. Classification Verdict Banner
+  // 3. Section 1 — AI Test Kit Verification
+  const aiStatus = String(record.ai_verification_status || 'inconclusive').toLowerCase();
+  const aiCard = document.getElementById('ai-kit-card');
+  const aiStatusPill = document.getElementById('ai-status-pill');
+  const aiConfidencePill = document.getElementById('ai-confidence-pill');
+  const aiHeadline = document.getElementById('ai-headline');
+  const aiDetectedEl = document.getElementById('ai-detected-object');
+  const aiReasonEl = document.getElementById('ai-reason');
+  const kitPhotoImg = document.getElementById('img-kit-photo');
+  const kitFallback = document.getElementById('kit-photo-fallback');
+
+  const detectedObjectStr = record.ai_detected_object ? String(record.ai_detected_object) : 'Unspecified object';
+  const aiReasonStr = record.ai_reason ? String(record.ai_reason) : 'No additional reason provided.';
+
+  aiDetectedEl.textContent = detectedObjectStr;
+  aiReasonEl.textContent = aiReasonStr;
+
+  if (record.ai_confidence !== null && record.ai_confidence !== undefined && Number.isFinite(Number(record.ai_confidence))) {
+    aiConfidencePill.textContent = `Confidence: ${(Number(record.ai_confidence) * 100).toFixed(0)}%`;
+  } else {
+    aiConfidencePill.textContent = '';
+  }
+
+  if (aiStatus === 'verified') {
+    aiCard.className = 'ai-kit-card ai-verified';
+    aiStatusPill.textContent = 'VERIFIED';
+    aiHeadline.textContent = 'APPROVED KIT VERIFIED — Matches Modified Scott Reagent System reference.';
+  } else if (aiStatus === 'not_verified') {
+    aiCard.className = 'ai-kit-card ai-not-verified';
+    aiStatusPill.textContent = 'NOT VERIFIED';
+    aiHeadline.textContent = `TEST NOT PERFORMED WITH APPROVED KIT — Detected: ${detectedObjectStr}. (Pipeline continued in demo mode; not valid for evidentiary use.)`;
+  } else {
+    aiCard.className = 'ai-kit-card ai-inconclusive';
+    aiStatusPill.textContent = 'INCONCLUSIVE';
+    aiHeadline.textContent = `KIT VERIFICATION INCONCLUSIVE — ${aiReasonStr}. (Pipeline continued in demo mode; not valid for evidentiary use.)`;
+  }
+
+  if (record.kit_photo && typeof record.kit_photo === 'string' && record.kit_photo.startsWith('data:image/')) {
+    kitPhotoImg.src = record.kit_photo;
+    kitPhotoImg.classList.remove('hidden');
+    kitFallback.classList.add('hidden');
+  } else {
+    kitPhotoImg.classList.add('hidden');
+    kitFallback.classList.remove('hidden');
+  }
+
+  // 3b. 4-Frame Continuity Check (Pass 2)
+  const continuityStatus = String(record.ai_continuity_status || 'inconclusive').toLowerCase();
+  const continuityBadge = document.getElementById('ai-continuity-badge');
+  const continuityReasonEl = document.getElementById('ai-continuity-reason');
+  const continuityReasonStr = record.ai_continuity_reason ? String(record.ai_continuity_reason) : '';
+
+  if (continuityStatus === 'consistent') {
+    continuityBadge.className = 'ai-continuity-pill continuity-consistent';
+    continuityBadge.textContent = 'SAME OBJECT CONFIRMED ACROSS ALL FRAMES';
+    continuityReasonEl.textContent = '';
+    continuityReasonEl.classList.add('hidden');
+  } else if (continuityStatus === 'swap_detected') {
+    continuityBadge.className = 'ai-continuity-pill continuity-swap';
+    continuityBadge.textContent = 'OBJECT SWAP / BAIT-AND-SWITCH DETECTED';
+    continuityReasonEl.textContent = continuityReasonStr || 'Object or container changed between Step 0 and reaction capture.';
+    continuityReasonEl.classList.remove('hidden');
+  } else {
+    continuityBadge.className = 'ai-continuity-pill continuity-inconclusive';
+    continuityBadge.textContent = 'CONTINUITY INCONCLUSIVE';
+    continuityReasonEl.textContent = continuityReasonStr || 'Visual continuity across the 4 frames could not be confirmed.';
+    continuityReasonEl.classList.remove('hidden');
+  }
+
+  // 4. Section 2 — Deterministic CIEDE2000 Colorimetry Result
   const verdictBanner = document.getElementById('verdict-banner');
   const verdictTitle = document.getElementById('verdict-title');
   const verdictBadge = document.getElementById('verdict-badge');
@@ -127,48 +208,62 @@ function populateReport(record, verificationResult) {
   } else {
     verdictBanner.className = 'verdict-banner verdict-inconclusive';
     verdictTitle.textContent = 'Inconclusive Color Shift';
-    verdictBadge.textContent = 'Unrecognized';
+    verdictBadge.textContent = 'Inconclusive';
   }
 
-  // 4. 3-Frame Photographic Evidence Strip
+  // 5. 3-Frame Photographic Strip
   document.getElementById('img-frame1').src = record.frame_1;
   document.getElementById('img-frame2').src = record.frame_2;
   document.getElementById('img-frame3').src = record.frame_3;
 
-  // 5. Quantitative Telemetry & Cryptographic Proof Table
+  // 6. Quantitative Telemetry Table
   const deltaEPre = record.delta_e_pre !== undefined ? Number(record.delta_e_pre).toFixed(4) : '0.0000';
   const deltaE = Number(record.delta_e).toFixed(4);
+  const centroidDist =
+    record.centroid_distance !== null &&
+    record.centroid_distance !== undefined &&
+    record.centroid_distance !== '' &&
+    Number.isFinite(Number(record.centroid_distance))
+      ? Number(record.centroid_distance).toFixed(4)
+      : '\u2014';
+  const calibrationText = record.calibration_applied ? 'Applied' : 'Not Needed';
   const gpsLat = Number(record.gps_lat).toFixed(6);
   const gpsLng = Number(record.gps_lng).toFixed(6);
 
   document.getElementById('table-delta-e-pre').textContent = deltaEPre;
   document.getElementById('table-delta-e').textContent = deltaE;
+  document.getElementById('table-centroid-distance').textContent = centroidDist;
+  document.getElementById('table-calibration').textContent = calibrationText;
   document.getElementById('table-gps').textContent = `${gpsLat}, ${gpsLng}`;
-  document.getElementById('table-timestamp').textContent = `${new Date(record.server_timestamp).toISOString()} (${new Date(record.server_timestamp).toUTCString()})`;
-  document.getElementById('table-stored-hash').textContent = verificationResult.stored_hash || record.sha256_hash;
-  document.getElementById('table-computed-hash').textContent = verificationResult.computed_hash;
-  
+
+  // 7. Collapsible Hash & Chain Proof Drawer
+  const chainStatusEl = document.getElementById('table-chain-status');
+  chainStatusEl.textContent = chainValid ? 'CHAIN VALID' : 'CHAIN BROKEN';
+  chainStatusEl.style.color = chainValid ? 'var(--success)' : 'var(--danger)';
+  chainStatusEl.style.fontWeight = '700';
+
+  document.getElementById('table-prev-hash').textContent = String(record.prev_hash || '');
+  document.getElementById('table-timestamp').textContent =
+    `${new Date(record.server_timestamp).toISOString()} (${new Date(record.server_timestamp).toUTCString()})`;
+  document.getElementById('table-stored-hash').textContent = String(verificationResult.stored_hash || record.sha256_hash || '');
+  document.getElementById('table-computed-hash').textContent = String(verificationResult.computed_hash || '');
+
   const statusEl = document.getElementById('table-integrity-status');
   if (isVerified) {
-    statusEl.textContent = 'VERIFIED — BYTE-FOR-BYTE CANONICAL MATCH';
+    statusEl.textContent = 'VERIFIED';
     statusEl.style.color = 'var(--success)';
   } else {
-    statusEl.textContent = 'TAMPERED — CRYPTOGRAPHIC DIVERGENCE DETECTED';
+    statusEl.textContent = 'TAMPERED';
     statusEl.style.color = 'var(--danger)';
   }
 
-  // 6. Formal Narrative Text Report (Deterministic Rule-Based Clinical Prose)
-  const narrativeText = generateNarrativeReport(record, verificationResult);
-  document.getElementById('narrative-report-text').textContent = narrativeText;
+  // 8. Deterministic Rule-Based Summary Paragraph (Zero AI Text)
+  document.getElementById('narrative-report-text').textContent = generateNarrativeReport(record, verificationResult);
 }
 
 /**
- * Generates a strictly deterministic, rule-based forensic narrative report in clinical prose.
- * Obeying Section 3: ZERO AI, ZERO LLM, ZERO hallucination.
- *
- * @param {Object} record - Complete evidentiary record
- * @param {Object} verificationResult - Verification metadata
- * @returns {string} Formal forensic narrative prose
+ * Generates a strictly deterministic, rule-based summary paragraph explaining
+ * both the AI kit verification status and the CIEDE2000 mathematical outcome.
  */
 function generateNarrativeReport(record, verificationResult) {
   const timestampUTC = new Date(record.server_timestamp).toUTCString();
@@ -176,42 +271,50 @@ function generateNarrativeReport(record, verificationResult) {
   const gpsLng = Number(record.gps_lng).toFixed(6);
   const deltaEPre = record.delta_e_pre !== undefined ? Number(record.delta_e_pre).toFixed(4) : '0.0000';
   const deltaE = Number(record.delta_e).toFixed(4);
+  const aiStatus = String(record.ai_verification_status || 'inconclusive').toLowerCase();
+  const detectedObj = record.ai_detected_object ? String(record.ai_detected_object) : 'unspecified object';
   const resultStr = String(record.matched_result || '');
   const isVerified = verificationResult.status === 'VERIFIED';
+  const uploadedBy = record.uploaded_by ? String(record.uploaded_by) : 'unknown';
+  const chainStatusText = verificationResult.chain_valid !== false ? 'CHAIN VALID' : 'CHAIN BROKEN';
+  const calNote = record.calibration_applied
+    ? 'White-reference illumination calibration was applied to Frames 2 and 3 using the neutral Frame 1 baseline.'
+    : 'Frame 1 did not trigger white-reference illumination calibration (calibration not needed).';
 
-  let narrative = `On ${timestampUTC}, an automated three-stage optical colorimetric analysis was initiated under authoritative case identifier ${record.case_id} at geographic coordinates ${gpsLat}, ${gpsLng}. `;
+  let narrative = `On ${timestampUTC}, authenticated operator ${uploadedBy} recorded an automated forensic screening session under case identifier ${record.case_id} at GPS coordinates ${gpsLat}, ${gpsLng}. `;
 
-  narrative += `The unreacted sample baseline (Frame 1) was captured and successfully verified against automated luminance and variance quality gate parameters prior to chemical reagent introduction. `;
-
-  // Kinetic & Reaction Analysis Rationale
-  if (resultStr.includes('PRE-CONTAMINATED BASELINE')) {
-    narrative += `BASELINE ANOMALY DETECTED: Pre-reagent optical evaluation of Frame 1 revealed a severe colorimetric deviation (ΔE ≤ 35.0000) aligning with calibrated chemical reference centroids prior to reagent dispensation. This demonstrates pre-existing contamination of the test medium, deliberate container adulteration, or an active chemical baseline consistent with evidence pre-contamination. `;
-  } else if (resultStr.includes('INSTANT SWAP / NO REACTION CURVE')) {
-    narrative += `KINETIC DISCONTINUITY DETECTED: The sample exhibited an immediate artificial transition (ΔE₁→₂ = ${deltaEPre}) followed by a flat reaction curve across the 5.00-second incubation window (ΔE₂→₃ = ${deltaE} < 10.0000). The absence of progressive kinetic oxidation indicates physical sample substitution or instant fluid swap rather than genuine chemical reagent development. `;
-  } else if (resultStr.includes('NEGATIVE — NO SIGNIFICANT REACTION')) {
-    narrative += `REACTION EVALUATION: Following reagent introduction, the chemical medium remained stable across the fixed 5.00-second incubation window, producing a cumulative reaction shift of ΔE = ${deltaE}. This displacement falls strictly below the minimum chemical reactivity threshold (ΔE < 12.0000), confirming a presumptive negative determination for target narcotics classes. `;
-  } else if (resultStr.includes('PRESUMPTIVE POSITIVE')) {
-    narrative += `REACTION EVALUATION: Following reagent dispensation, the test medium exhibited progressive colorimetric development across the fixed 5.00-second incubation curve, producing a significant reaction shift of ΔE = ${deltaE}. The reacted state at Frame 3 converged within calibrated centroid tolerance (ΔE ≤ 45.0000) to reference standard '${resultStr}'. `;
+  if (aiStatus === 'verified') {
+    narrative += `STEP 0 KIT VERIFICATION: Automated pre-test visual screening confirmed an approved Modified Scott Reagent System kit (${detectedObj}). `;
+  } else if (aiStatus === 'not_verified') {
+    narrative += `STEP 0 KIT VERIFICATION: Pre-test visual screening flagged that the live camera frame did not depict an approved reagent kit (detected: ${detectedObj}); the pipeline proceeded in non-blocking demo mode and is not valid for evidentiary use. `;
   } else {
-    narrative += `REACTION EVALUATION: Chemical reaction incubation produced a measurable color shift of ΔE = ${deltaE}. However, the resulting CIELAB coordinates did not resolve within acceptance tolerance (ΔE ≤ 45.0000) of any calibrated reference reagent signature, resulting in an inconclusive classification. `;
+    narrative += `STEP 0 KIT VERIFICATION: Pre-test visual screening returned an inconclusive result; the pipeline proceeded in non-blocking demo mode and is not valid for evidentiary use. `;
   }
 
-  // Cryptographic Chain of Custody Summary
-  if (isVerified) {
-    narrative += `EVIDENTIARY INTEGRITY: Cryptographic chain-of-custody was validated at report generation time. The 256-bit SHA-256 canonical hash recomputed directly from the 10-parameter record matches the authoritative server seal (${verificationResult.stored_hash}) byte-for-byte, confirming zero post-commit database alteration.`;
+  narrative += `COLORIMETRY ANALYSIS: ${calNote} `;
+
+  if (resultStr.includes('PRE-CONTAMINATED BASELINE')) {
+    narrative += `Pre-reagent evaluation of Frame 1 revealed a baseline color within ΔE₀₀ ≤ 30.0000 of a calibrated reagent centroid, triggering the pre-contaminated baseline framing guard (${resultStr}). `;
+  } else if (resultStr.includes('INSTANT SWAP')) {
+    narrative += `Frame transition analysis detected an immediate pre-reagent jump (ΔE₀₀ 1→2 = ${deltaEPre} > 30.0000) without a subsequent 5-second reaction curve (ΔE₀₀ 2→3 = ${deltaE} < 10.0000), triggering the instant-swap framing guard (${resultStr}). `;
+  } else if (resultStr.includes('NEGATIVE')) {
+    narrative += `Following reagent addition, the 5.00-second incubation produced a perceptual shift of ΔE₀₀ = ${deltaE} (< 10.0000), resulting in ${resultStr}. `;
+  } else if (resultStr.includes('AMBIGUOUS COLOR SHIFT')) {
+    narrative += `Following reagent addition, the 5.00-second incubation produced ΔE₀₀ = ${deltaE}, but the two nearest calibrated reagent centroids fell within 10.0000 ΔE₀₀ units of each other, triggering the ambiguity guard (${resultStr}). `;
+  } else if (resultStr.includes('PRESUMPTIVE POSITIVE')) {
+    const cDist = record.centroid_distance !== null && record.centroid_distance !== undefined
+      ? Number(record.centroid_distance).toFixed(4)
+      : 'N/A';
+    narrative += `Following reagent addition, the 5.00-second incubation produced ΔE₀₀ = ${deltaE} and converged to ${resultStr} (centroid distance ΔE₀₀ = ${cDist} ≤ 40.0000). `;
   } else {
-    narrative += `EVIDENTIARY WARNING: Cryptographic integrity verification FAILED. The recomputed SHA-256 digest (${verificationResult.computed_hash}) diverges from the stored database seal (${verificationResult.stored_hash}), indicating post-commit alteration or data corruption.`;
+    narrative += `Following reagent addition, the 5.00-second incubation produced ΔE₀₀ = ${deltaE}, which exceeded 40.0000 ΔE₀₀ from all calibrated reference centroids (${resultStr}). `;
+  }
+
+  if (isVerified) {
+    narrative += `INTEGRITY SEAL: Server-side canonical SHA-256 and hash-chain verification (${chainStatusText}) succeeded byte-for-byte (${verificationResult.stored_hash}). Presumptive screening results require confirmatory GC-MS or LC-MS/MS laboratory testing.`;
+  } else {
+    narrative += `INTEGRITY ALERT: Cryptographic or hash-chain verification FAILED (${chainStatusText}; stored: ${verificationResult.stored_hash}, recomputed: ${verificationResult.computed_hash}), indicating post-commit alteration or broken chain continuity.`;
   }
 
   return narrative;
-}
-
-function escapeHtml(str) {
-  if (!str) return '';
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
 }

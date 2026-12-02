@@ -1,87 +1,194 @@
 /**
- * NarcoTest Vision (NTV) — Database Layer & Append-Only SQLite Persistence
+ * NarcoTest Vision (NTV) — Unified PostgreSQL + SQLite Persistence Layer
  *
- * SPECIFICATION REFERENCE: README.md Section 8 & 9
- * Schema: evidence_records
- *  - case_id TEXT PRIMARY KEY
- *  - frame_1 TEXT NOT NULL
- *  - frame_2 TEXT NOT NULL
- *  - frame_3 TEXT NOT NULL
- *  - delta_e_pre REAL NOT NULL
- *  - delta_e REAL NOT NULL
- *  - matched_result TEXT NOT NULL
- *  - gps_lat REAL NOT NULL
- *  - gps_lng REAL NOT NULL
- *  - server_timestamp TEXT NOT NULL
- *  - sha256_hash TEXT NOT NULL
- *
- * HARD PROHIBITIONS (README.md Section 3):
- * - NO mutating SQL statements (UPDATE, DELETE).
- * - Read and Insert operations only.
- * - Append-only relational store providing O(1) tamper detection.
+ * - If process.env.DATABASE_URL is set, connects to PostgreSQL via pg.Pool
+ *   (with ssl: { rejectUnauthorized: false } for remote cloud URLs).
+ * - If process.env.DATABASE_URL is empty, falls back to local SQLite (WAL mode).
+ * - 100% parameterized queries ($1, $2... for Postgres, ? for SQLite).
  */
 
 const path = require('path');
 
-const DB_PATH = path.join(__dirname, '..', 'narcotest.db');
+const DB_PATH = process.env.NTV_DB_PATH || path.join(__dirname, '..', 'narcotest.db');
+const GENESIS_HASH = '0'.repeat(64);
 
-let db = null;
-let dbDriver = null; // 'better-sqlite3' | 'node-sqlite' | 'sqlite3'
+let dbMode = null; // 'postgres' | 'sqlite'
+let pgPool = null;
+let sqliteDb = null;
+let sqliteDriver = null; // 'better-sqlite3' | 'node-sqlite' | 'sqlite3'
+let initPromise = null;
 
 /**
- * Initializes the SQLite database connection.
- * Priority order:
- *  1. better-sqlite3 (synchronous, preferred)
- *  2. node:sqlite DatabaseSync (Node 22/24 native synchronous SQLite)
- *  3. sqlite3 (asynchronous callback fallback)
+ * Initializes PostgreSQL (if DATABASE_URL is set) or SQLite fallback.
+ * Safe to call multiple times; returns a Promise that resolves once schema is ready.
  */
-function initDatabase(customPath) {
-  const targetPath = customPath || DB_PATH;
+function initDatabase(customSqlitePath) {
+  if (initPromise && !customSqlitePath) {
+    return initPromise;
+  }
 
-  // Strategy 1: better-sqlite3 (preferred per README.md)
-  try {
-    const Database = require('better-sqlite3');
-    db = new Database(targetPath);
-    dbDriver = 'better-sqlite3';
-    db.pragma('journal_mode = WAL');
-    console.log('[DB] Connected via better-sqlite3:', targetPath);
-    createSchema();
-    return db;
-  } catch (err) {
-    // Strategy 2: node:sqlite DatabaseSync (Node 22/24 native synchronous SQLite, identical method signatures)
+  initPromise = (async () => {
+    const databaseUrl = (process.env.DATABASE_URL || '').trim();
+
+    if (databaseUrl && !customSqlitePath) {
+      const { Pool } = require('pg');
+      const isLocal = /@(localhost|127\.0\.0\.1)(:|\/)/i.test(databaseUrl);
+      const sslDisabled = /sslmode=disable/i.test(databaseUrl);
+
+      pgPool = new Pool({
+        connectionString: databaseUrl,
+        ssl: !isLocal && !sslDisabled ? { rejectUnauthorized: false } : false
+      });
+      dbMode = 'postgres';
+
+      await pgPool.query('SELECT 1');
+      console.log('[DB] Connected to PostgreSQL via pg.Pool');
+      await createPostgresSchema();
+      return { mode: dbMode };
+    }
+
+    const targetPath = customSqlitePath || DB_PATH;
+    dbMode = 'sqlite';
+
     try {
-      const { DatabaseSync } = require('node:sqlite');
-      db = new DatabaseSync(targetPath);
-      dbDriver = 'node-sqlite';
-      db.exec('PRAGMA journal_mode = WAL;');
-      console.log('[DB] Connected via native node:sqlite (synchronous):', targetPath);
-      createSchema();
-      return db;
-    } catch (err2) {
-      // Strategy 3: sqlite3 (callback fallback)
+      const Database = require('better-sqlite3');
+      sqliteDb = new Database(targetPath);
+      sqliteDriver = 'better-sqlite3';
+      sqliteDb.pragma('journal_mode = WAL');
+      console.log('[DB] Connected to SQLite via better-sqlite3:', targetPath);
+    } catch {
       try {
+        const { DatabaseSync } = require('node:sqlite');
+        sqliteDb = new DatabaseSync(targetPath);
+        sqliteDriver = 'node-sqlite';
+        sqliteDb.exec('PRAGMA journal_mode = WAL;');
+        console.log('[DB] Connected to SQLite via node:sqlite:', targetPath);
+      } catch {
         const sqlite3 = require('sqlite3').verbose();
-        db = new sqlite3.Database(targetPath);
-        dbDriver = 'sqlite3';
-        console.log('[DB] Connected via sqlite3 fallback:', targetPath);
-        createSchema();
-        return db;
-      } catch (err3) {
-        console.error('[DB] All SQLite drivers failed to initialize:', err3.message);
-        throw err3;
+        sqliteDb = new sqlite3.Database(targetPath);
+        sqliteDriver = 'sqlite3';
+        console.log('[DB] Connected to SQLite via sqlite3 fallback:', targetPath);
       }
     }
+
+    await createSqliteSchema();
+    return { mode: dbMode };
+  })();
+
+  return initPromise;
+}
+
+async function ensureReady() {
+  if (!initPromise) {
+    await initDatabase();
+  } else {
+    await initPromise;
   }
 }
 
-/**
- * Creates the immutable evidence_records table if it does not already exist.
- * Conforms strictly to README.md Section 9 schema.
- */
-function createSchema() {
-  const schemaSql = `
+async function createPostgresSchema() {
+  await pgPool.query(`
+    CREATE TABLE IF NOT EXISTS users (
+      email TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS kit_verifications (
+      verification_id TEXT PRIMARY KEY,
+      email TEXT NOT NULL DEFAULT 'unknown',
+      kit_photo TEXT NOT NULL,
+      ai_verification_status TEXT NOT NULL,
+      ai_detected_object TEXT,
+      ai_reason TEXT,
+      ai_confidence DOUBLE PRECISION,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS evidence_records (
-      case_id TEXT PRIMARY KEY,
+      id SERIAL PRIMARY KEY,
+      case_id TEXT NOT NULL UNIQUE,
+      frame_1 TEXT NOT NULL,
+      frame_2 TEXT NOT NULL,
+      frame_3 TEXT NOT NULL,
+      delta_e_pre DOUBLE PRECISION NOT NULL,
+      delta_e DOUBLE PRECISION NOT NULL,
+      matched_result TEXT NOT NULL,
+      gps_lat DOUBLE PRECISION NOT NULL,
+      gps_lng DOUBLE PRECISION NOT NULL,
+      server_timestamp TEXT NOT NULL,
+      sha256_hash TEXT NOT NULL,
+      kit_photo TEXT,
+      ai_verification_status TEXT NOT NULL DEFAULT 'inconclusive',
+      ai_detected_object TEXT,
+      ai_reason TEXT,
+      ai_confidence DOUBLE PRECISION,
+      centroid_distance DOUBLE PRECISION,
+      calibration_applied INTEGER NOT NULL DEFAULT 0,
+      ai_continuity_status TEXT NOT NULL DEFAULT 'inconclusive',
+      ai_continuity_reason TEXT,
+      uploaded_by TEXT NOT NULL DEFAULT 'unknown',
+      prev_hash TEXT NOT NULL DEFAULT '${GENESIS_HASH}'
+    );
+  `);
+
+  // Safe idempotent column migrations for existing Postgres deployments
+  await pgPool.query(`
+    ALTER TABLE kit_verifications ADD COLUMN IF NOT EXISTS email TEXT NOT NULL DEFAULT 'unknown';
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS kit_photo TEXT;
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS ai_verification_status TEXT NOT NULL DEFAULT 'inconclusive';
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS ai_detected_object TEXT;
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS ai_reason TEXT;
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS ai_confidence DOUBLE PRECISION;
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS centroid_distance DOUBLE PRECISION;
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS calibration_applied INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS ai_continuity_status TEXT NOT NULL DEFAULT 'inconclusive';
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS ai_continuity_reason TEXT;
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS uploaded_by TEXT NOT NULL DEFAULT 'unknown';
+    ALTER TABLE evidence_records ADD COLUMN IF NOT EXISTS prev_hash TEXT NOT NULL DEFAULT '${GENESIS_HASH}';
+  `);
+}
+
+function createSqliteSchema() {
+  const schemaSql = `
+    CREATE TABLE IF NOT EXISTS users (
+      email TEXT PRIMARY KEY,
+      full_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS kit_verifications (
+      verification_id TEXT PRIMARY KEY,
+      email TEXT NOT NULL DEFAULT 'unknown',
+      kit_photo TEXT NOT NULL,
+      ai_verification_status TEXT NOT NULL,
+      ai_detected_object TEXT,
+      ai_reason TEXT,
+      ai_confidence REAL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS evidence_records (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      case_id TEXT NOT NULL UNIQUE,
       frame_1 TEXT NOT NULL,
       frame_2 TEXT NOT NULL,
       frame_3 TEXT NOT NULL,
@@ -91,150 +198,439 @@ function createSchema() {
       gps_lat REAL NOT NULL,
       gps_lng REAL NOT NULL,
       server_timestamp TEXT NOT NULL,
-      sha256_hash TEXT NOT NULL
+      sha256_hash TEXT NOT NULL,
+      kit_photo TEXT,
+      ai_verification_status TEXT NOT NULL DEFAULT 'inconclusive',
+      ai_detected_object TEXT,
+      ai_reason TEXT,
+      ai_confidence REAL,
+      centroid_distance REAL,
+      calibration_applied INTEGER NOT NULL DEFAULT 0,
+      ai_continuity_status TEXT NOT NULL DEFAULT 'inconclusive',
+      ai_continuity_reason TEXT,
+      uploaded_by TEXT NOT NULL DEFAULT 'unknown',
+      prev_hash TEXT NOT NULL DEFAULT '${GENESIS_HASH}'
     );
   `;
 
-  if (dbDriver === 'better-sqlite3' || dbDriver === 'node-sqlite') {
-    db.exec(schemaSql);
-    // Auto-migrate if table existed from an earlier schema version
-    try {
-      const tableInfo = db.prepare("PRAGMA table_info(evidence_records)").all();
-      if (tableInfo && tableInfo.length > 0) {
-        const colNames = tableInfo.map(c => c.name);
-        if (!colNames.includes('frame_3')) {
-          db.exec("ALTER TABLE evidence_records ADD COLUMN frame_3 TEXT NOT NULL DEFAULT ''");
+  const kitMigrations = [
+    { name: 'email', def: "TEXT NOT NULL DEFAULT 'unknown'" }
+  ];
+
+  const evidenceMigrations = [
+    { name: 'frame_3', def: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'delta_e_pre', def: 'REAL NOT NULL DEFAULT 0.0' },
+    { name: 'kit_photo', def: 'TEXT' },
+    { name: 'ai_verification_status', def: "TEXT NOT NULL DEFAULT 'inconclusive'" },
+    { name: 'ai_detected_object', def: 'TEXT' },
+    { name: 'ai_reason', def: 'TEXT' },
+    { name: 'ai_confidence', def: 'REAL' },
+    { name: 'centroid_distance', def: 'REAL' },
+    { name: 'calibration_applied', def: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'ai_continuity_status', def: "TEXT NOT NULL DEFAULT 'inconclusive'" },
+    { name: 'ai_continuity_reason', def: 'TEXT' },
+    { name: 'uploaded_by', def: "TEXT NOT NULL DEFAULT 'unknown'" },
+    { name: 'prev_hash', def: `TEXT NOT NULL DEFAULT '${GENESIS_HASH}'` }
+  ];
+
+  if (sqliteDriver === 'better-sqlite3' || sqliteDriver === 'node-sqlite') {
+    sqliteDb.exec(schemaSql);
+    const migrateTable = (tableName, cols) => {
+      try {
+        const info = sqliteDb.prepare(`PRAGMA table_info(${tableName})`).all();
+        if (info && info.length > 0) {
+          const existing = info.map((c) => c.name);
+          for (const col of cols) {
+            if (!existing.includes(col.name)) {
+              sqliteDb.exec(`ALTER TABLE ${tableName} ADD COLUMN ${col.name} ${col.def}`);
+            }
+          }
         }
-        if (!colNames.includes('delta_e_pre')) {
-          db.exec("ALTER TABLE evidence_records ADD COLUMN delta_e_pre REAL NOT NULL DEFAULT 0.0");
-        }
+      } catch (err) {
+        console.error(`[DB] Migration warning (${tableName}):`, err.message);
       }
-    } catch (migErr) {
-      // Ignore migration errors if any
-    }
-  } else if (dbDriver === 'sqlite3') {
-    db.run(schemaSql, (err) => {
-      if (err) console.error('[DB] Schema initialization failed:', err);
-    });
+    };
+    migrateTable('kit_verifications', kitMigrations);
+    migrateTable('evidence_records', evidenceMigrations);
+    return Promise.resolve();
   }
-}
-
-/**
- * Inserts a new immutable evidence record.
- * Append-only: INSERT statement only, no UPDATE or DELETE.
- *
- * @param {Object} record - Complete validated evidence record
- * @returns {Promise<Object>} The inserted record
- */
-function insertEvidenceRecord(record) {
-  if (!db) initDatabase();
 
   return new Promise((resolve, reject) => {
-    const sql = `
-      INSERT INTO evidence_records (
-        case_id, frame_1, frame_2, frame_3, delta_e_pre, delta_e, matched_result,
-        gps_lat, gps_lng, server_timestamp, sha256_hash
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    `;
+    sqliteDb.serialize(() => {
+      sqliteDb.exec('PRAGMA journal_mode = WAL;');
+      sqliteDb.exec(schemaSql, (err) => {
+        if (err) return reject(err);
+        const migrateAsync = (tableName, cols, cb) => {
+          sqliteDb.all(`PRAGMA table_info(${tableName})`, [], (infoErr, rows) => {
+            if (!infoErr && rows) {
+              const existing = rows.map((c) => c.name);
+              for (const col of cols) {
+                if (!existing.includes(col.name)) {
+                  sqliteDb.run(`ALTER TABLE ${tableName} ADD COLUMN ${col.name} ${col.def}`);
+                }
+              }
+            }
+            cb();
+          });
+        };
+        migrateAsync('kit_verifications', kitMigrations, () => {
+          migrateAsync('evidence_records', evidenceMigrations, () => resolve());
+        });
+      });
+    });
+  });
+}
 
-    const params = [
-      String(record.case_id),
-      String(record.frame_1),
-      String(record.frame_2),
-      String(record.frame_3),
-      Number(record.delta_e_pre),
-      Number(record.delta_e),
-      String(record.matched_result),
-      Number(record.gps_lat),
-      Number(record.gps_lng),
-      String(record.server_timestamp),
-      String(record.sha256_hash)
-    ];
-
-    if (dbDriver === 'better-sqlite3' || dbDriver === 'node-sqlite') {
+function sqliteRun(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    if (sqliteDriver === 'better-sqlite3' || sqliteDriver === 'node-sqlite') {
       try {
-        const stmt = db.prepare(sql);
-        stmt.run(...params);
-        resolve(record);
+        const info = sqliteDb.prepare(sql).run(...params);
+        resolve(info);
       } catch (err) {
         reject(err);
       }
     } else {
-      db.run(sql, params, function (err) {
+      sqliteDb.run(sql, params, function (err) {
         if (err) return reject(err);
-        resolve(record);
+        resolve({ lastInsertRowid: this.lastID, changes: this.changes });
       });
     }
   });
 }
 
-/**
- * Retrieves all evidence records ordered by server_timestamp DESC.
- * Omits heavy Base64 frames (frame_1, frame_2, frame_3) for fast summary display.
- *
- * @returns {Promise<Array<Object>>} List of evidence summaries
- */
-function getAllEvidenceRecords() {
-  if (!db) initDatabase();
-
+function sqliteGet(sql, params = []) {
   return new Promise((resolve, reject) => {
-    const sql = `
-      SELECT case_id, delta_e_pre, delta_e, matched_result, gps_lat, gps_lng, server_timestamp, sha256_hash
-      FROM evidence_records
-      ORDER BY server_timestamp DESC
-    `;
-
-    if (dbDriver === 'better-sqlite3' || dbDriver === 'node-sqlite') {
+    if (sqliteDriver === 'better-sqlite3' || sqliteDriver === 'node-sqlite') {
       try {
-        const rows = db.prepare(sql).all();
-        // Convert null-prototype objects to plain JS objects
-        const cleanRows = rows.map(r => ({ ...r }));
-        resolve(cleanRows);
-      } catch (err) {
-        reject(err);
-      }
-    } else {
-      db.all(sql, [], (err, rows) => {
-        if (err) return reject(err);
-        resolve(rows || []);
-      });
-    }
-  });
-}
-
-/**
- * Retrieves a single complete evidence record by case_id.
- * Includes frame_1 and frame_2 for byte-for-byte SHA-256 hash recomputation.
- *
- * @param {string} case_id
- * @returns {Promise<Object|null>} Full record or null if not found
- */
-function getEvidenceRecordById(case_id) {
-  if (!db) initDatabase();
-
-  return new Promise((resolve, reject) => {
-    const sql = `SELECT * FROM evidence_records WHERE case_id = ?`;
-
-    if (dbDriver === 'better-sqlite3' || dbDriver === 'node-sqlite') {
-      try {
-        const row = db.prepare(sql).get(case_id);
+        const row = sqliteDb.prepare(sql).get(...params);
         resolve(row ? { ...row } : null);
       } catch (err) {
         reject(err);
       }
     } else {
-      db.get(sql, [case_id], (err, row) => {
+      sqliteDb.get(sql, params, (err, row) => {
         if (err) return reject(err);
-        resolve(row || null);
+        resolve(row ? { ...row } : null);
       });
     }
   });
 }
 
+function sqliteAll(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    if (sqliteDriver === 'better-sqlite3' || sqliteDriver === 'node-sqlite') {
+      try {
+        const rows = sqliteDb.prepare(sql).all(...params);
+        resolve(rows.map((r) => ({ ...r })));
+      } catch (err) {
+        reject(err);
+      }
+    } else {
+      sqliteDb.all(sql, params, (err, rows) => {
+        if (err) return reject(err);
+        resolve((rows || []).map((r) => ({ ...r })));
+      });
+    }
+  });
+}
+
+/* =============================================================================
+   Users & Sessions Queries
+   ============================================================================= */
+
+async function upsertUser({ email, full_name, password_hash, created_at }) {
+  await ensureReady();
+  const params = [String(email), String(full_name), String(password_hash), String(created_at)];
+
+  if (dbMode === 'postgres') {
+    await pgPool.query(
+      `INSERT INTO users (email, full_name, password_hash, created_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (email) DO UPDATE SET
+         full_name = EXCLUDED.full_name,
+         password_hash = EXCLUDED.password_hash`,
+      params
+    );
+  } else {
+    await sqliteRun(
+      `INSERT INTO users (email, full_name, password_hash, created_at)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT (email) DO UPDATE SET
+         full_name = excluded.full_name,
+         password_hash = excluded.password_hash`,
+      params
+    );
+  }
+  return { email: params[0], full_name: params[1], created_at: params[3] };
+}
+
+async function getUserByEmail(email) {
+  await ensureReady();
+  if (dbMode === 'postgres') {
+    const res = await pgPool.query(
+      `SELECT email, full_name, password_hash, created_at FROM users WHERE email = $1`,
+      [String(email)]
+    );
+    return res.rows[0] || null;
+  }
+  return sqliteGet(
+    `SELECT email, full_name, password_hash, created_at FROM users WHERE email = ?`,
+    [String(email)]
+  );
+}
+
+async function createSession({ token, email, full_name, created_at, expires_at }) {
+  await ensureReady();
+  const params = [String(token), String(email), String(full_name), String(created_at), String(expires_at)];
+
+  if (dbMode === 'postgres') {
+    await pgPool.query(
+      `INSERT INTO sessions (token, email, full_name, created_at, expires_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      params
+    );
+  } else {
+    await sqliteRun(
+      `INSERT INTO sessions (token, email, full_name, created_at, expires_at)
+       VALUES (?, ?, ?, ?, ?)`,
+      params
+    );
+  }
+  return { token: params[0], email: params[1], full_name: params[2], created_at: params[3], expires_at: params[4] };
+}
+
+async function getSession(token) {
+  await ensureReady();
+  if (dbMode === 'postgres') {
+    const res = await pgPool.query(
+      `SELECT token, email, full_name, created_at, expires_at FROM sessions WHERE token = $1`,
+      [String(token)]
+    );
+    return res.rows[0] || null;
+  }
+  return sqliteGet(
+    `SELECT token, email, full_name, created_at, expires_at FROM sessions WHERE token = ?`,
+    [String(token)]
+  );
+}
+
+async function deleteSession(token) {
+  await ensureReady();
+  if (dbMode === 'postgres') {
+    await pgPool.query(`DELETE FROM sessions WHERE token = $1`, [String(token)]);
+  } else {
+    await sqliteRun(`DELETE FROM sessions WHERE token = ?`, [String(token)]);
+  }
+}
+
+/* =============================================================================
+   Kit Verifications Queries
+   ============================================================================= */
+
+async function insertKitVerification(verification) {
+  await ensureReady();
+  const params = [
+    String(verification.verification_id),
+    String(verification.email || 'unknown'),
+    String(verification.kit_photo),
+    String(verification.ai_verification_status),
+    verification.ai_detected_object != null ? String(verification.ai_detected_object) : null,
+    verification.ai_reason != null ? String(verification.ai_reason) : null,
+    verification.ai_confidence != null && Number.isFinite(Number(verification.ai_confidence))
+      ? Number(verification.ai_confidence)
+      : null,
+    String(verification.created_at)
+  ];
+
+  if (dbMode === 'postgres') {
+    await pgPool.query(
+      `INSERT INTO kit_verifications (
+         verification_id, email, kit_photo, ai_verification_status,
+         ai_detected_object, ai_reason, ai_confidence, created_at
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      params
+    );
+  } else {
+    await sqliteRun(
+      `INSERT INTO kit_verifications (
+         verification_id, email, kit_photo, ai_verification_status,
+         ai_detected_object, ai_reason, ai_confidence, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      params
+    );
+  }
+  return verification;
+}
+
+async function getKitVerificationById(verificationId) {
+  await ensureReady();
+  if (dbMode === 'postgres') {
+    const res = await pgPool.query(
+      `SELECT * FROM kit_verifications WHERE verification_id = $1`,
+      [String(verificationId)]
+    );
+    return res.rows[0] || null;
+  }
+  return sqliteGet(
+    `SELECT * FROM kit_verifications WHERE verification_id = ?`,
+    [String(verificationId)]
+  );
+}
+
+/* =============================================================================
+   Evidence Records & Hash Chain Queries (Append-Only)
+   ============================================================================= */
+
+async function getLatestEvidenceHash() {
+  await ensureReady();
+  if (dbMode === 'postgres') {
+    const res = await pgPool.query(
+      `SELECT sha256_hash FROM evidence_records ORDER BY id DESC LIMIT 1`
+    );
+    return res.rows[0] ? String(res.rows[0].sha256_hash) : GENESIS_HASH;
+  }
+  const row = await sqliteGet(
+    `SELECT sha256_hash FROM evidence_records ORDER BY COALESCE(id, rowid) DESC LIMIT 1`
+  );
+  return row ? String(row.sha256_hash) : GENESIS_HASH;
+}
+
+async function insertEvidenceRecord(record) {
+  await ensureReady();
+  const params = [
+    String(record.case_id),
+    String(record.frame_1),
+    String(record.frame_2),
+    String(record.frame_3),
+    Number(record.delta_e_pre),
+    Number(record.delta_e),
+    String(record.matched_result),
+    Number(record.gps_lat),
+    Number(record.gps_lng),
+    String(record.server_timestamp),
+    String(record.sha256_hash),
+    record.kit_photo != null ? String(record.kit_photo) : null,
+    String(record.ai_verification_status || 'inconclusive'),
+    record.ai_detected_object != null ? String(record.ai_detected_object) : null,
+    record.ai_reason != null ? String(record.ai_reason) : null,
+    record.ai_confidence != null && Number.isFinite(Number(record.ai_confidence))
+      ? Number(record.ai_confidence)
+      : null,
+    record.centroid_distance != null && Number.isFinite(Number(record.centroid_distance))
+      ? Number(record.centroid_distance)
+      : null,
+    record.calibration_applied ? 1 : 0,
+    String(record.ai_continuity_status || 'inconclusive'),
+    record.ai_continuity_reason != null ? String(record.ai_continuity_reason) : null,
+    String(record.uploaded_by || 'unknown'),
+    String(record.prev_hash || GENESIS_HASH)
+  ];
+
+  if (dbMode === 'postgres') {
+    const res = await pgPool.query(
+      `INSERT INTO evidence_records (
+         case_id, frame_1, frame_2, frame_3, delta_e_pre, delta_e, matched_result,
+         gps_lat, gps_lng, server_timestamp, sha256_hash,
+         kit_photo, ai_verification_status, ai_detected_object, ai_reason,
+         ai_confidence, centroid_distance, calibration_applied,
+         ai_continuity_status, ai_continuity_reason, uploaded_by, prev_hash
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22)
+       RETURNING id`,
+      params
+    );
+    return { ...record, id: res.rows[0]?.id };
+  }
+
+  const info = await sqliteRun(
+    `INSERT INTO evidence_records (
+       case_id, frame_1, frame_2, frame_3, delta_e_pre, delta_e, matched_result,
+       gps_lat, gps_lng, server_timestamp, sha256_hash,
+       kit_photo, ai_verification_status, ai_detected_object, ai_reason,
+       ai_confidence, centroid_distance, calibration_applied,
+       ai_continuity_status, ai_continuity_reason, uploaded_by, prev_hash
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    params
+  );
+  return { ...record, id: Number(info.lastInsertRowid) };
+}
+
+async function getAllEvidenceRecords() {
+  await ensureReady();
+  const cols = `
+    id, case_id, delta_e_pre, delta_e, matched_result,
+    gps_lat, gps_lng, server_timestamp, sha256_hash,
+    ai_verification_status, ai_detected_object, ai_reason,
+    ai_confidence, centroid_distance, calibration_applied,
+    ai_continuity_status, ai_continuity_reason, uploaded_by, prev_hash
+  `;
+
+  if (dbMode === 'postgres') {
+    const res = await pgPool.query(`SELECT ${cols} FROM evidence_records ORDER BY id DESC`);
+    return res.rows;
+  }
+  return sqliteAll(`SELECT ${cols} FROM evidence_records ORDER BY COALESCE(id, rowid) DESC`);
+}
+
+async function getEvidenceRecordById(caseId) {
+  await ensureReady();
+  if (dbMode === 'postgres') {
+    const res = await pgPool.query(
+      `SELECT * FROM evidence_records WHERE case_id = $1`,
+      [String(caseId)]
+    );
+    return res.rows[0] || null;
+  }
+  return sqliteGet(
+    `SELECT * FROM evidence_records WHERE case_id = ?`,
+    [String(caseId)]
+  );
+}
+
+/**
+ * Returns the immediately preceding record in the append-only chain,
+ * or null if the given record is the genesis (first) record.
+ */
+async function getPrecedingEvidenceRecord(record) {
+  await ensureReady();
+  if (!record || record.id == null) {
+    return null;
+  }
+
+  if (dbMode === 'postgres') {
+    const res = await pgPool.query(
+      `SELECT id, case_id, sha256_hash FROM evidence_records WHERE id < $1 ORDER BY id DESC LIMIT 1`,
+      [Number(record.id)]
+    );
+    return res.rows[0] || null;
+  }
+
+  return sqliteGet(
+    `SELECT id, case_id, sha256_hash FROM evidence_records WHERE COALESCE(id, rowid) < ? ORDER BY COALESCE(id, rowid) DESC LIMIT 1`,
+    [Number(record.id)]
+  );
+}
+
+function getDbMode() {
+  return dbMode || ((process.env.DATABASE_URL || '').trim() ? 'postgres' : 'sqlite');
+}
+
 module.exports = {
+  GENESIS_HASH,
+  DB_PATH,
   initDatabase,
+  ensureReady,
+  getDbMode,
+  upsertUser,
+  getUserByEmail,
+  createSession,
+  getSession,
+  deleteSession,
+  insertKitVerification,
+  getKitVerificationById,
+  getLatestEvidenceHash,
   insertEvidenceRecord,
   getAllEvidenceRecords,
   getEvidenceRecordById,
-  DB_PATH
+  getPrecedingEvidenceRecord
 };

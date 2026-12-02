@@ -1,20 +1,11 @@
 /**
- * NarcoTest Vision (NTV) — Deterministic Computer Vision & Color Mathematics
+ * NarcoTest Vision (NTV) — Client Colorimetry Math (Mirrors Server colorService.js)
  *
- * SPECIFICATION REFERENCE: README.md Section 7
- * Pure mathematical functions for:
- * 1. Region of Interest (ROI) extraction
- * 2. Quality Gate (Luminance mean/variance check for blank/dark/glare/covered lens)
- * 3. sRGB -> CIE XYZ -> CIE L*a*b* conversion (D65 illuminant, inverse companding)
- * 4. Delta E (CIE76) perceptual color distance
- * 5. Deterministic Reagent Reference Centroid Matching
- *
- * HARD PROHIBITIONS (README.md Section 3):
- * - NO external ML libraries or black-box classifiers.
- * - 100% deterministic, reproducible, auditable in court.
+ * Used on the client for instant Step-1 Quality Gate feedback.
+ * All authoritative colorimetric computation, normalization, and classification
+ * are recomputed independently by the server on POST /api/lock.
  */
 
-// Calibrated Reagent Reference Centroids (README.md Section 7.4)
 export const REAGENT_CENTROIDS = [
   {
     name: 'Marquis — Purple/Violet',
@@ -38,18 +29,14 @@ export const REAGENT_CENTROIDS = [
   }
 ];
 
-export const DELTA_E_NO_REACTION_THRESHOLD = 12.0;
-export const DELTA_E_MATCH_MAX_THRESHOLD = 45.0;
+export const DELTA_E_NO_REACTION_THRESHOLD = 10.0;
+export const DELTA_E_PRECONTAM_THRESHOLD = 30.0;
+export const DELTA_E_INSTANT_SWAP_PRE_THRESHOLD = 30.0;
+export const DELTA_E_MATCH_MAX_THRESHOLD = 40.0;
+export const DELTA_E_AMBIGUITY_GAP_THRESHOLD = 10.0;
 
 /**
- * 7.1 Region of Interest (ROI) Pixel Extraction
  * Extracts ImageData from the center 100x100 pixel square of a canvas.
- *
- * @param {CanvasRenderingContext2D} ctx - 2D context of the captured frame
- * @param {number} canvasWidth - Width of the source canvas (e.g., 480)
- * @param {number} canvasHeight - Height of the source canvas (e.g., 360)
- * @param {number} roiSize - Square ROI dimension (default 100px)
- * @returns {ImageData} Centered ROI pixel data
  */
 export function extractCenterROI(ctx, canvasWidth, canvasHeight, roiSize = 100) {
   const size = Math.min(roiSize, canvasWidth, canvasHeight);
@@ -59,21 +46,11 @@ export function extractCenterROI(ctx, canvasWidth, canvasHeight, roiSize = 100) 
 }
 
 /**
- * 7.2 Quality Gate (Blank / Dark / Covered Lens / Glare Detection)
- * Evaluates relative luminance: Y_i = 0.2126*R_i + 0.7152*G_i + 0.0722*B_i
- * Computes mean luminance (mu_Y) and standard deviation (sigma_Y).
- *
- * Rejection thresholds per README.md Section 7.2:
- *   - Dark/Covered Lens: mu_Y < 25
- *   - Glare/Overexposed: mu_Y > 248
- *   - Flat/Solid Blank Frame: sigma_Y < 1.5
- *
- * @param {ImageData} roiImageData - Raw pixels of the ROI
- * @returns {{ valid: boolean, reason?: string, mu_Y: number, sigma_Y: number }}
+ * Quality Gate (Blank / Dark / Covered Lens / Glare Detection).
  */
 export function evaluateQualityGate(roiImageData) {
-  const data = roiImageData.data;
-  const numPixels = data.length / 4;
+  const data = roiImageData && roiImageData.data;
+  const numPixels = data ? data.length / 4 : 0;
 
   if (numPixels === 0) {
     return { valid: false, reason: 'Empty ROI pixel data', mu_Y: 0, sigma_Y: 0 };
@@ -100,10 +77,10 @@ export function evaluateQualityGate(roiImageData) {
   }
   const sigma_Y = Math.sqrt(varianceSum / numPixels);
 
-  if (mu_Y < 25) {
+  if (mu_Y < 25.0) {
     return { valid: false, reason: 'Dark / Covered Lens Detected (mean luminance < 25)', mu_Y, sigma_Y };
   }
-  if (mu_Y > 248) {
+  if (mu_Y > 248.0) {
     return { valid: false, reason: 'Overexposed / Severe Glare Detected (mean luminance > 248)', mu_Y, sigma_Y };
   }
   if (sigma_Y < 1.5) {
@@ -114,12 +91,9 @@ export function evaluateQualityGate(roiImageData) {
 }
 
 /**
- * Computes average RGB of an ROI.
- *
- * @param {ImageData} roiImageData
- * @returns {{ r: number, g: number, b: number }}
+ * Computes average RGB of an ROI, optionally applying per-channel illumination gains.
  */
-export function computeAverageRGB(roiImageData) {
+export function computeAverageRGB(roiImageData, gains = null) {
   const data = roiImageData.data;
   const numPixels = data.length / 4;
 
@@ -131,10 +105,19 @@ export function computeAverageRGB(roiImageData) {
   let sumG = 0;
   let sumB = 0;
 
-  for (let i = 0; i < numPixels; i++) {
-    sumR += data[i * 4];
-    sumG += data[i * 4 + 1];
-    sumB += data[i * 4 + 2];
+  if (gains) {
+    const { rGain, gGain, bGain } = gains;
+    for (let i = 0; i < numPixels; i++) {
+      sumR += Math.max(0, Math.min(255, data[i * 4] * rGain));
+      sumG += Math.max(0, Math.min(255, data[i * 4 + 1] * gGain));
+      sumB += Math.max(0, Math.min(255, data[i * 4 + 2] * bGain));
+    }
+  } else {
+    for (let i = 0; i < numPixels; i++) {
+      sumR += data[i * 4];
+      sumG += data[i * 4 + 1];
+      sumB += data[i * 4 + 2];
+    }
   }
 
   return {
@@ -145,16 +128,9 @@ export function computeAverageRGB(roiImageData) {
 }
 
 /**
- * 7.3 sRGB to CIE L*a*b* Conversion (D65 Standard Illuminant)
- * Applies inverse sRGB companding -> CIE XYZ -> CIE L*a*b*
- *
- * @param {number} r - Red channel [0, 255]
- * @param {number} g - Green channel [0, 255]
- * @param {number} b - Blue channel [0, 255]
- * @returns {{ L: number, a: number, b: number }}
+ * sRGB to CIE L*a*b* Conversion (D65 Standard Illuminant).
  */
 export function rgbToCielab(r, g, b) {
-  // Inverse sRGB companding
   const cLin = (c) => {
     const norm = Math.max(0, Math.min(255, c)) / 255.0;
     return norm <= 0.04045 ? norm / 12.92 : Math.pow((norm + 0.055) / 1.055, 2.4);
@@ -164,12 +140,10 @@ export function rgbToCielab(r, g, b) {
   const gLin = cLin(g);
   const bLin = cLin(b);
 
-  // Linear RGB to CIE XYZ (D65 Standard Illuminant transformation matrix)
   const X = 0.4124564 * rLin + 0.3575761 * gLin + 0.1804375 * bLin;
   const Y = 0.2126729 * rLin + 0.7151522 * gLin + 0.0721750 * bLin;
   const Z = 0.0193339 * rLin + 0.1191920 * gLin + 0.9503041 * bLin;
 
-  // D65 reference white point constants
   const Xn = 0.95047;
   const Yn = 1.00000;
   const Zn = 1.08883;
@@ -177,110 +151,167 @@ export function rgbToCielab(r, g, b) {
   const epsilon = 0.008856;
   const kappa = 903.3;
 
-  const f = (t) => {
-    return t > epsilon ? Math.cbrt(t) : (kappa * t + 16.0) / 116.0;
-  };
+  const f = (t) => (t > epsilon ? Math.cbrt(t) : (kappa * t + 16.0) / 116.0);
 
   const fx = f(X / Xn);
   const fy = f(Y / Yn);
   const fz = f(Z / Zn);
 
-  const L = 116.0 * fy - 16.0;
-  const aVal = 500.0 * (fx - fy);
-  const bVal = 200.0 * (fy - fz);
-
-  return { L, a: aVal, b: bVal };
+  return {
+    L: 116.0 * fy - 16.0,
+    a: 500.0 * (fx - fy),
+    b: 200.0 * (fy - fz)
+  };
 }
 
 /**
- * 7.4 Perceptual Color Distance (CIE Delta E 1976)
- * Delta E = sqrt((L2 - L1)^2 + (a2 - a1)^2 + (b2 - b1)^2)
- *
- * @param {{ L: number, a: number, b: number }} lab1
- * @param {{ L: number, a: number, b: number }} lab2
- * @returns {number} Euclidean distance in CIE L*a*b* space
+ * Full standard CIEDE2000 (Delta E 2000) Perceptual Color Distance (kL = kC = kH = 1).
  */
-export function computeDeltaE(lab1, lab2) {
-  const dL = lab2.L - lab1.L;
-  const da = lab2.a - lab1.a;
-  const db = lab2.b - lab1.b;
-  return Math.sqrt(dL * dL + da * da + db * db);
-}
+export function computeDeltaE2000(lab1, lab2) {
+  const L1 = lab1.L;
+  const a1 = lab1.a;
+  const b1 = lab1.b;
+  const L2 = lab2.L;
+  const a2 = lab2.a;
+  const b2 = lab2.b;
 
-/**
- * Classifies reaction against calibrated chemical reference centroids.
- *
- * Rules:
- *  - If deltaE_shift < 12.0: 'NEGATIVE — NO SIGNIFICANT REACTION'
- *  - If deltaE_shift >= 12.0: Match against nearest reference centroid.
- *    - If nearest centroid deltaE <= 45.0: Return matched classification
- *    - Otherwise: 'INCONCLUSIVE — UNRECOGNIZED COLOR SHIFT'
- *
- * @param {{ L: number, a: number, b: number }} baselineLab - Frame 1 Lab
- * @param {{ L: number, a: number, b: number }} reactedLab - Frame 2 Lab
- * @returns {{ deltaE_shift: number, matchedResult: string, nearestCentroid?: string, centroidDeltaE?: number }}
- */
-export function classifyReaction(baselineLab, reactedLab) {
-  const deltaE_shift = computeDeltaE(baselineLab, reactedLab);
+  const deg2rad = (deg) => (deg * Math.PI) / 180.0;
+  const rad2deg = (rad) => (rad * 180.0) / Math.PI;
+  const pow25_7 = 6103515625.0; // 25^7
 
-  // No-Reaction Gate (< 12.0)
-  if (deltaE_shift < DELTA_E_NO_REACTION_THRESHOLD) {
-    return {
-      deltaE_shift,
-      matchedResult: 'NEGATIVE — NO SIGNIFICANT REACTION'
-    };
-  }
+  const C1 = Math.sqrt(a1 * a1 + b1 * b1);
+  const C2 = Math.sqrt(a2 * a2 + b2 * b2);
+  const Cbar = (C1 + C2) / 2.0;
 
-  // Find nearest calibrated centroid in CIE L*a*b* space
-  let bestMatch = null;
-  let minDistance = Infinity;
+  const Cbar7 = Math.pow(Cbar, 7);
+  const G = 0.5 * (1.0 - Math.sqrt(Cbar7 / (Cbar7 + pow25_7)));
 
-  for (const centroid of REAGENT_CENTROIDS) {
-    const dist = computeDeltaE(reactedLab, centroid.targetLab);
-    if (dist < minDistance) {
-      minDistance = dist;
-      bestMatch = centroid;
+  const a1Prime = (1.0 + G) * a1;
+  const a2Prime = (1.0 + G) * a2;
+
+  const C1Prime = Math.sqrt(a1Prime * a1Prime + b1 * b1);
+  const C2Prime = Math.sqrt(a2Prime * a2Prime + b2 * b2);
+
+  const computeHuePrime = (bVal, aPrimeVal, cPrimeVal) => {
+    if (cPrimeVal === 0) return 0;
+    const deg = rad2deg(Math.atan2(bVal, aPrimeVal));
+    return deg >= 0 ? deg : deg + 360.0;
+  };
+
+  const h1Prime = computeHuePrime(b1, a1Prime, C1Prime);
+  const h2Prime = computeHuePrime(b2, a2Prime, C2Prime);
+
+  const deltaLPrime = L2 - L1;
+  const deltaCPrime = C2Prime - C1Prime;
+
+  let deltahPrime = 0;
+  if (C1Prime * C2Prime !== 0) {
+    const diff = h2Prime - h1Prime;
+    if (Math.abs(diff) <= 180.0) {
+      deltahPrime = diff;
+    } else if (diff > 180.0) {
+      deltahPrime = diff - 360.0;
+    } else {
+      deltahPrime = diff + 360.0;
     }
   }
 
-  if (bestMatch && minDistance <= DELTA_E_MATCH_MAX_THRESHOLD) {
+  const deltaHPrime = 2.0 * Math.sqrt(C1Prime * C2Prime) * Math.sin(deg2rad(deltahPrime / 2.0));
+
+  const LbarPrime = (L1 + L2) / 2.0;
+  const CbarPrime = (C1Prime + C2Prime) / 2.0;
+
+  let hbarPrime = h1Prime + h2Prime;
+  if (C1Prime * C2Prime !== 0) {
+    if (Math.abs(h1Prime - h2Prime) <= 180.0) {
+      hbarPrime = (h1Prime + h2Prime) / 2.0;
+    } else if (h1Prime + h2Prime < 360.0) {
+      hbarPrime = (h1Prime + h2Prime + 360.0) / 2.0;
+    } else {
+      hbarPrime = (h1Prime + h2Prime - 360.0) / 2.0;
+    }
+  }
+
+  const T =
+    1.0 -
+    0.17 * Math.cos(deg2rad(hbarPrime - 30.0)) +
+    0.24 * Math.cos(deg2rad(2.0 * hbarPrime)) +
+    0.32 * Math.cos(deg2rad(3.0 * hbarPrime + 6.0)) -
+    0.20 * Math.cos(deg2rad(4.0 * hbarPrime - 63.0));
+
+  const deltaTheta = 30.0 * Math.exp(-Math.pow((hbarPrime - 275.0) / 25.0, 2));
+  const CbarPrime7 = Math.pow(CbarPrime, 7);
+  const RC = 2.0 * Math.sqrt(CbarPrime7 / (CbarPrime7 + pow25_7));
+
+  const LbarMinus50Sq = Math.pow(LbarPrime - 50.0, 2);
+  const SL = 1.0 + (0.015 * LbarMinus50Sq) / Math.sqrt(20.0 + LbarMinus50Sq);
+  const SC = 1.0 + 0.045 * CbarPrime;
+  const SH = 1.0 + 0.015 * CbarPrime * T;
+  const RT = -Math.sin(deg2rad(2.0 * deltaTheta)) * RC;
+
+  const termL = deltaLPrime / SL;
+  const termC = deltaCPrime / SC;
+  const termH = deltaHPrime / SH;
+
+  const sumSq = termL * termL + termC * termC + termH * termH + RT * termC * termH;
+  return Math.sqrt(Math.max(0, sumSq));
+}
+
+export const computeDeltaE = computeDeltaE2000;
+
+/**
+ * Classifies a 2-state reaction using CIEDE2000 and ambiguity guard.
+ */
+export function classifyReaction(baselineLab, reactedLab) {
+  const deltaE_shift = computeDeltaE2000(baselineLab, reactedLab);
+
+  if (deltaE_shift < DELTA_E_NO_REACTION_THRESHOLD) {
     return {
       deltaE_shift,
-      matchedResult: bestMatch.classification,
-      nearestCentroid: bestMatch.name,
-      centroidDeltaE: minDistance
+      matchedResult: 'NEGATIVE: NO SIGNIFICANT REACTION'
+    };
+  }
+
+  const ranked = REAGENT_CENTROIDS
+    .map((centroid) => ({
+      ...centroid,
+      distance: computeDeltaE2000(reactedLab, centroid.targetLab)
+    }))
+    .sort((a, b) => a.distance - b.distance);
+
+  const best = ranked[0];
+  const secondBest = ranked[1];
+
+  if (best.distance <= DELTA_E_MATCH_MAX_THRESHOLD && (secondBest.distance - best.distance) < DELTA_E_AMBIGUITY_GAP_THRESHOLD) {
+    return {
+      deltaE_shift,
+      matchedResult: 'INCONCLUSIVE: AMBIGUOUS COLOR SHIFT',
+      nearestCentroid: best.name,
+      centroidDeltaE: best.distance
+    };
+  }
+
+  if (best.distance <= DELTA_E_MATCH_MAX_THRESHOLD) {
+    return {
+      deltaE_shift,
+      matchedResult: best.classification,
+      nearestCentroid: best.name,
+      centroidDeltaE: best.distance
     };
   }
 
   return {
     deltaE_shift,
-    matchedResult: 'INCONCLUSIVE — UNRECOGNIZED COLOR SHIFT',
-    nearestCentroid: bestMatch ? bestMatch.name : undefined,
-    centroidDeltaE: minDistance
+    matchedResult: 'INCONCLUSIVE: UNRECOGNIZED COLOR SHIFT',
+    nearestCentroid: best.name,
+    centroidDeltaE: best.distance
   };
 }
 
 /**
- * 7.5 Three-Frame Kinetic Verification & Anti-Framing Analysis
- * Evaluates a 3-frame capture sequence (t=0s baseline, t=mid intermediate, t=final reacted).
- *
- * Checks:
- * 1. Quality Gate on all 3 frames (roi1, roi2, roi3).
- * 2. Pre-contamination check: Frame 1 within Delta E <= 35 of any reagent centroid.
- *    -> 'SUSPECTED FRAMING — PRE-CONTAMINATED BASELINE'
- * 3. Kinetic swap check: Delta E(1->2) > 35 AND Delta E(2->3) < 10.
- *    -> 'SUSPECTED FRAMING — INSTANT SWAP / NO REACTION CURVE'
- * 4. Reaction curve check:
- *    - If Delta E(2->3) < 12: 'NEGATIVE — NO SIGNIFICANT REACTION'
- *    - Else: match Frame 3 against calibrated reagent centroids.
- *
- * @param {ImageData} roi1 - Baseline frame ROI
- * @param {ImageData} roi2 - Intermediate frame ROI
- * @param {ImageData} roi3 - Final reacted frame ROI
- * @returns {{ valid: boolean, reason?: string, delta_e_pre?: number, delta_e?: number, matched_result?: string, matchedResult?: string, nearestCentroid?: string, centroidDeltaE?: number, lab1?: Object, lab2?: Object, lab3?: Object }}
+ * Three-Frame Kinetic Verification & Illumination Calibration (Mirrors server colorService.js).
  */
 export function evaluateThreeFrameAnalysis(roi1, roi2, roi3) {
-  // 1. Run Quality Gate on all 3 frames
   const qg1 = evaluateQualityGate(roi1);
   if (!qg1.valid) {
     return { valid: false, reason: `Frame 1: ${qg1.reason}` };
@@ -294,94 +325,113 @@ export function evaluateThreeFrameAnalysis(roi1, roi2, roi3) {
     return { valid: false, reason: `Frame 3: ${qg3.reason}` };
   }
 
-  // 2. Average RGB & sRGB -> CIE L*a*b* conversion
   const rgb1 = computeAverageRGB(roi1);
-  const rgb2 = computeAverageRGB(roi2);
-  const rgb3 = computeAverageRGB(roi3);
-
   const lab1 = rgbToCielab(rgb1.r, rgb1.g, rgb1.b);
+  const chroma1 = Math.sqrt(lab1.a * lab1.a + lab1.b * lab1.b);
+
+  let gains = null;
+  let calibration_applied = 0;
+
+  if (lab1.L > 65.0 && chroma1 < 18.0) {
+    const clampGain = (g) => Math.max(0.75, Math.min(1.35, g));
+    gains = {
+      rGain: clampGain(240.0 / Math.max(1.0, rgb1.r)),
+      gGain: clampGain(240.0 / Math.max(1.0, rgb1.g)),
+      bGain: clampGain(240.0 / Math.max(1.0, rgb1.b))
+    };
+    calibration_applied = 1;
+  }
+
+  const rgb2 = computeAverageRGB(roi2, gains);
+  const rgb3 = computeAverageRGB(roi3, gains);
+
   const lab2 = rgbToCielab(rgb2.r, rgb2.g, rgb2.b);
   const lab3 = rgbToCielab(rgb3.r, rgb3.g, rgb3.b);
 
-  // 3. Compute Delta E shifts: Delta E(1->2) and Delta E(2->3)
-  const delta_e_pre = computeDeltaE(lab1, lab2);
-  const delta_e = computeDeltaE(lab2, lab3);
+  const delta_e_pre = computeDeltaE2000(lab1, lab2);
+  const delta_e = computeDeltaE2000(lab2, lab3);
 
-  // 4. Condition A: Frame 1 pre-contaminated baseline check (Delta E <= 35 from any reagent centroid)
+  // Guard 1: Pre-Contaminated Baseline
   let contaminatedCentroid = null;
   let minContaminatedDist = Infinity;
 
   for (const centroid of REAGENT_CENTROIDS) {
-    const dist = computeDeltaE(lab1, centroid.targetLab);
-    if (dist <= 35) {
-      if (dist < minContaminatedDist) {
-        minContaminatedDist = dist;
-        contaminatedCentroid = centroid;
-      }
+    const dist = computeDeltaE2000(lab1, centroid.targetLab);
+    if (dist <= DELTA_E_PRECONTAM_THRESHOLD && dist < minContaminatedDist) {
+      minContaminatedDist = dist;
+      contaminatedCentroid = centroid;
     }
   }
 
   if (contaminatedCentroid) {
-    const matchedResult = 'SUSPECTED FRAMING — PRE-CONTAMINATED BASELINE';
+    const matchedResult = 'SUSPECTED FRAMING: PRE-CONTAMINATED BASELINE';
     return {
       valid: true,
       delta_e_pre,
       delta_e,
       matched_result: matchedResult,
       matchedResult,
-      nearestCentroid: contaminatedCentroid.name,
-      centroidDeltaE: minContaminatedDist,
+      centroid_distance: null,
+      calibration_applied,
       lab1,
       lab2,
       lab3
     };
   }
 
-  // 5. Condition B: Instant swap / no reaction curve check (Delta E(1->2) > 35 AND Delta E(2->3) < 10)
-  if (delta_e_pre > 35 && delta_e < 10) {
-    const matchedResult = 'SUSPECTED FRAMING — INSTANT SWAP / NO REACTION CURVE';
+  // Guard 2: Instant Swap
+  if (delta_e_pre > DELTA_E_INSTANT_SWAP_PRE_THRESHOLD && delta_e < DELTA_E_NO_REACTION_THRESHOLD) {
+    const matchedResult = 'SUSPECTED FRAMING: INSTANT SWAP / NO REACTION CURVE';
     return {
       valid: true,
       delta_e_pre,
       delta_e,
       matched_result: matchedResult,
       matchedResult,
+      centroid_distance: null,
+      calibration_applied,
       lab1,
       lab2,
       lab3
     };
   }
 
-  // 6. Condition C: Reaction curve check
+  // No-Reaction Gate
   if (delta_e < DELTA_E_NO_REACTION_THRESHOLD) {
-    const matchedResult = 'NEGATIVE — NO SIGNIFICANT REACTION';
+    const matchedResult = 'NEGATIVE: NO SIGNIFICANT REACTION';
     return {
       valid: true,
       delta_e_pre,
       delta_e,
       matched_result: matchedResult,
       matchedResult,
+      centroid_distance: null,
+      calibration_applied,
       lab1,
       lab2,
       lab3
     };
   }
 
-  // Otherwise match Frame 3 against calibrated reagent centroids
-  let bestMatch = null;
-  let minDistance = Infinity;
+  // Centroid Match + Ambiguity Guard
+  const ranked = REAGENT_CENTROIDS
+    .map((centroid) => ({
+      ...centroid,
+      distance: computeDeltaE2000(lab3, centroid.targetLab)
+    }))
+    .sort((a, b) => a.distance - b.distance);
 
-  for (const centroid of REAGENT_CENTROIDS) {
-    const dist = computeDeltaE(lab3, centroid.targetLab);
-    if (dist < minDistance) {
-      minDistance = dist;
-      bestMatch = centroid;
-    }
+  const best = ranked[0];
+  const secondBest = ranked[1];
+
+  let matchedResult;
+  if (best.distance <= DELTA_E_MATCH_MAX_THRESHOLD && (secondBest.distance - best.distance) < DELTA_E_AMBIGUITY_GAP_THRESHOLD) {
+    matchedResult = 'INCONCLUSIVE: AMBIGUOUS COLOR SHIFT';
+  } else if (best.distance <= DELTA_E_MATCH_MAX_THRESHOLD) {
+    matchedResult = best.classification;
+  } else {
+    matchedResult = 'INCONCLUSIVE: UNRECOGNIZED COLOR SHIFT';
   }
-
-  const matchedResult = (bestMatch && minDistance <= DELTA_E_MATCH_MAX_THRESHOLD)
-    ? bestMatch.classification
-    : 'INCONCLUSIVE — UNRECOGNIZED COLOR SHIFT';
 
   return {
     valid: true,
@@ -389,26 +439,28 @@ export function evaluateThreeFrameAnalysis(roi1, roi2, roi3) {
     delta_e,
     matched_result: matchedResult,
     matchedResult,
-    nearestCentroid: bestMatch ? bestMatch.name : undefined,
-    centroidDeltaE: minDistance,
+    nearestCentroid: best.name,
+    centroidDeltaE: best.distance,
+    centroid_distance: best.distance,
+    calibration_applied,
     lab1,
     lab2,
     lab3
   };
 }
 
-// =============================================================================
-// Browser Global & Namespace Exposure (window.ColorMath / globalThis)
-// Guarantees availability for standard browser scripts, modules, and tests
-// =============================================================================
 const ColorMath = {
   REAGENT_CENTROIDS,
   DELTA_E_NO_REACTION_THRESHOLD,
+  DELTA_E_PRECONTAM_THRESHOLD,
+  DELTA_E_INSTANT_SWAP_PRE_THRESHOLD,
   DELTA_E_MATCH_MAX_THRESHOLD,
+  DELTA_E_AMBIGUITY_GAP_THRESHOLD,
   extractCenterROI,
   evaluateQualityGate,
   computeAverageRGB,
   rgbToCielab,
+  computeDeltaE2000,
   computeDeltaE,
   classifyReaction,
   evaluateThreeFrameAnalysis
@@ -421,6 +473,7 @@ if (typeof window !== 'undefined') {
   window.extractCenterROI = extractCenterROI;
   window.computeAverageRGB = computeAverageRGB;
   window.rgbToCielab = rgbToCielab;
+  window.computeDeltaE2000 = computeDeltaE2000;
   window.computeDeltaE = computeDeltaE;
   window.classifyReaction = classifyReaction;
 }
@@ -432,6 +485,7 @@ if (typeof globalThis !== 'undefined') {
   globalThis.extractCenterROI = extractCenterROI;
   globalThis.computeAverageRGB = computeAverageRGB;
   globalThis.rgbToCielab = rgbToCielab;
+  globalThis.computeDeltaE2000 = computeDeltaE2000;
   globalThis.computeDeltaE = computeDeltaE;
   globalThis.classifyReaction = classifyReaction;
 }

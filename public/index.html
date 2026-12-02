@@ -31,21 +31,36 @@
         </div>
       </div>
 
-      <!-- Segmented Pill Navigation Tab Switcher -->
-      <nav class="nav-bar" aria-label="Main Navigation">
-        <button id="nav-btn-test" class="nav-btn active" type="button">
-          <svg class="nav-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-11a1 1 0 10-2 0v2H7a1 1 0 100 2h2v2a1 1 0 102 0v-2h2a1 1 0 100-2h-2V7z" clip-rule="evenodd" />
-          </svg>
-          <span>New Field Test</span>
-        </button>
-        <button id="nav-btn-vault" class="nav-btn" type="button">
-          <svg class="nav-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd" />
-          </svg>
-          <span>Evidence Vault</span>
-        </button>
-      </nav>
+      <!-- Segmented Pill Navigation Tab Switcher & Operator Auth Pill -->
+      <div class="header-right-controls">
+        <nav class="nav-bar" aria-label="Main Navigation">
+          <button id="nav-btn-test" class="nav-btn active" type="button">
+            <svg class="nav-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-11a1 1 0 10-2 0v2H7a1 1 0 100 2h2v2a1 1 0 102 0v-2h2a1 1 0 100-2h-2V7z" clip-rule="evenodd" />
+            </svg>
+            <span>New Field Test</span>
+          </button>
+          <button id="nav-btn-vault" class="nav-btn" type="button">
+            <svg class="nav-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd" />
+            </svg>
+            <span>Evidence Vault</span>
+          </button>
+        </nav>
+
+        <div class="auth-header-control">
+          <button id="btn-open-login" class="btn btn-secondary btn-sm" type="button">
+            <svg class="btn-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clip-rule="evenodd" />
+            </svg>
+            <span>Operator Login</span>
+          </button>
+          <div id="auth-user-pill" class="auth-user-pill hidden">
+            <span id="auth-user-email" class="auth-user-email"></span>
+            <button id="btn-logout" class="btn-logout-link" type="button">Logout</button>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -64,6 +79,19 @@
         </div>
 
         <div class="card p-6 mb-6">
+          <!-- Operator Auth Gate Banner -->
+          <div id="upload-auth-banner" class="auth-gate-banner logged-out mb-4">
+            <div class="auth-gate-info">
+              <strong id="upload-auth-title">Operator Sign-In Required for New Tests</strong>
+              <p id="upload-auth-desc">
+                Public Evidence Vault browsing and integrity verification are open to everyone. Sign in with a provisioned IIITL operator account before starting Step 0.
+              </p>
+            </div>
+            <button id="btn-gate-login" class="btn btn-primary btn-sm" type="button">
+              <span>Operator Sign In</span>
+            </button>
+          </div>
+
           <div class="sensors-grid">
             <!-- Camera Status Card -->
             <div class="sensor-card">
@@ -76,7 +104,7 @@
                 </div>
                 <div class="sensor-meta">
                   <span class="sensor-name">Camera Stream</span>
-                  <span class="sensor-desc">Automated 2-frame optical sampling</span>
+                  <span class="sensor-desc">AI kit check + 3-frame optical sampling</span>
                 </div>
               </div>
               <div class="sensor-badge-container">
@@ -133,15 +161,15 @@
     </section>
 
     <!-- =========================================================================
-         VIEW 2: Live Capture (Automated 2-Frame Timed Capture)
+         VIEW 2: Live Capture (Dual-Stage Gemini Vision Kit & Continuity Audit + 3-Frame Capture)
          ========================================================================= -->
     <section id="view-capture" class="view-panel hidden">
       <div class="view-container max-w-960">
         <div class="section-intro">
-          <span class="badge-tag">Reaction Sampling</span>
-          <h2 class="section-heading">Live Chemical Capture</h2>
+          <span class="badge-tag">Guided Forensic Capture</span>
+          <h2 class="section-heading">Kit Verification &amp; Live Capture</h2>
           <p class="section-subheading">
-            Align the reagent reaction vial within the center square. Frame 1 and Frame 2 will capture automatically to avoid human timing bias.
+            Step 0 verifies the test kit via live camera using Gemini Vision. Steps 1&ndash;3 capture the 3-frame chemical reaction curve automatically.
           </p>
         </div>
 
@@ -151,8 +179,8 @@
             <div class="viewport-wrapper">
               <video id="camera-feed" playsinline autoplay muted></video>
 
-              <!-- Centered 100x100 Region of Interest (ROI) Reticle Overlay -->
-              <div class="roi-reticle" aria-label="Region of Interest sampling target">
+              <!-- Centered 100x100 Region of Interest (ROI) Reticle Overlay (hidden during Step 0 Kit Check) -->
+              <div id="roi-reticle" class="roi-reticle hidden" aria-label="Region of Interest sampling target">
                 <div class="reticle-corner corner-tl"></div>
                 <div class="reticle-corner corner-tr"></div>
                 <div class="reticle-corner corner-bl"></div>
@@ -179,8 +207,44 @@
                 <span class="timer-sub">Uninterruptible automated countdown</span>
               </div>
 
+              <!-- View 2 — Step 0: Live Kit Check (Gemini Vision AI) -->
+              <div id="capture-step-kit-check" class="kit-check-box mb-4">
+                <div class="prep-badge">Step 0: Live Kit Check (AI)</div>
+                <p class="kit-check-desc">
+                  Hold the <strong>Modified Scott Reagent System</strong> kit clearly in front of the live camera, then capture a verification frame.
+                </p>
+
+                <button id="btn-verify-kit" class="btn btn-primary btn-lg w-full mt-3" type="button">
+                  <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+                    <circle cx="12" cy="13" r="4"/>
+                  </svg>
+                  <span>Capture &amp; Verify Test Kit</span>
+                </button>
+
+                <div id="kit-verify-progress" class="kit-progress hidden" aria-live="polite">
+                  <div class="kit-mini-spinner"></div>
+                  <span id="kit-verify-progress-text">Analyzing live kit frame...</span>
+                </div>
+
+                <div id="kit-verify-result" class="kit-result-panel hidden" aria-live="polite">
+                  <div class="kit-result-header">
+                    <span id="kit-status-badge" class="badge badge-pending">INCONCLUSIVE</span>
+                    <span id="kit-confidence-text" class="kit-confidence-text"></span>
+                  </div>
+                  <div class="kit-result-meta">
+                    <div><span class="kit-meta-label">Detected:</span> <span id="kit-detected-object" class="kit-meta-value"></span></div>
+                    <div><span class="kit-meta-label">Reason:</span> <span id="kit-verify-reason" class="kit-meta-value"></span></div>
+                  </div>
+                  <div id="kit-demo-actions" class="kit-demo-actions hidden">
+                    <button id="btn-retry-kit" class="btn btn-secondary btn-sm" type="button">Retry Kit Photo</button>
+                    <button id="btn-continue-demo" class="btn btn-warning btn-sm" type="button">Continue to 3-Frame Capture (Demo Mode)</button>
+                  </div>
+                </div>
+              </div>
+
               <!-- View 2 — Step 1: Alignment & Preparation Box -->
-              <div id="capture-step-prep" class="prep-instruction-box mb-4">
+              <div id="capture-step-prep" class="prep-instruction-box mb-4 hidden">
                 <div class="prep-badge">Step 1: Alignment &amp; Preparation</div>
                 <ol class="prep-list">
                   <li>Place the dry sample inside the reticle before adding reagent.</li>
@@ -211,24 +275,31 @@
               </div>
 
               <div class="capture-indicators mb-4">
+                <div id="step-kit" class="step-indicator active">
+                  <span class="step-dot"></span>
+                  <div class="step-details">
+                    <span class="step-title">0. Live Kit Check (AI)</span>
+                    <span class="step-sub">Gemini Vision reference check</span>
+                  </div>
+                </div>
                 <div id="step-baseline" class="step-indicator">
                   <span class="step-dot"></span>
                   <div class="step-details">
-                    <span class="step-title">1. Baseline Frame (t = 0s)</span>
-                    <span class="step-sub">Pre-reaction reference capture</span>
+                    <span class="step-title">1. Baseline Frame (Dry Sample)</span>
+                    <span class="step-sub">Pre-reaction reference &amp; calibration</span>
                   </div>
                 </div>
                 <div id="step-reaction" class="step-indicator">
                   <span class="step-dot"></span>
                   <div class="step-details">
-                    <span class="step-title">2. Chemical Reaction Window</span>
+                    <span class="step-title">2. Chemical Reaction Window (t = 0s)</span>
                     <span class="step-sub">Fixed 5000ms incubation curve</span>
                   </div>
                 </div>
                 <div id="step-reacted" class="step-indicator">
                   <span class="step-dot"></span>
                   <div class="step-details">
-                    <span class="step-title">3. Reacted Frame (t = &Delta;t)</span>
+                    <span class="step-title">3. Reacted Frame (t = 5s)</span>
                     <span class="step-sub">Automated post-reaction capture</span>
                   </div>
                 </div>
@@ -287,7 +358,7 @@
           <div class="report-grid">
             <!-- Left: Side-by-side Evidence Images -->
             <div class="frames-column">
-              <span class="column-heading">Evidentiary Dual Frames</span>
+              <span class="column-heading">Evidentiary Optical Frames</span>
               <div class="evidence-frames-grid">
                 <div class="frame-card">
                   <span class="frame-caption">Frame 1: Baseline (t=0s)</span>
@@ -309,7 +380,7 @@
               <span class="column-heading">Forensic Telemetry</span>
               <div class="telemetry-table mb-4">
                 <div class="telemetry-row">
-                  <span class="telemetry-key">Perceptual Shift (&Delta;E&#8327;&#8326;)</span>
+                  <span class="telemetry-key">Perceptual Shift (CIEDE2000 &Delta;E&#8320;&#8320;)</span>
                   <span id="report-delta-e" class="telemetry-val font-mono font-bold text-blue">&mdash;</span>
                 </div>
                 <div class="telemetry-row">
@@ -348,20 +419,28 @@
          ========================================================================= -->
     <section id="view-vault" class="view-panel hidden">
       <div class="view-container max-w-1100">
-        <div class="vault-header-row mb-6">
+        <div class="vault-header-row mb-4">
           <div>
             <span class="badge-tag">Evidentiary Chain-of-Custody</span>
             <h2 class="section-heading">Evidence Vault</h2>
             <p class="section-subheading">
-              Permanent immutable records log. Click any record to verify byte-for-byte SHA-256 integrity in real-time.
+              Permanent immutable records log. Publicly viewable &mdash; click any record to verify SHA-256 &amp; hash-chain integrity.
             </p>
           </div>
-          <button id="btn-refresh-vault" class="btn btn-secondary btn-sm" type="button">
-            <svg class="btn-icon" viewBox="0 0 20 20" fill="currentColor">
-              <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd" />
-            </svg>
-            <span>Refresh Vault</span>
-          </button>
+          <div class="vault-header-actions">
+            <span id="vault-count-badge" class="badge badge-pending">0 records</span>
+            <button id="btn-refresh-vault" class="btn btn-secondary btn-sm" type="button">
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd" />
+              </svg>
+              <span>Refresh Vault</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Vault Live Search Bar -->
+        <div class="vault-search-bar mb-6">
+          <input id="vault-search-input" class="vault-search-input" type="search" placeholder="Search by Case ID, classification result, operator email, or AI status..." aria-label="Search evidence records">
         </div>
 
         <!-- Live Tamper Verification Banner -->
@@ -383,17 +462,23 @@
           
           <div class="report-grid">
             <div class="frames-column">
-              <div class="evidence-frames-grid">
+              <div class="evidence-frames-grid evidence-frames-grid-3">
                 <div class="frame-card">
-                  <span class="frame-caption">Frame 1: Baseline (t=0s)</span>
+                  <span class="frame-caption">Frame 1: Baseline</span>
                   <div class="frame-aspect">
                     <img id="vault-detail-frame1" class="evidence-thumbnail" alt="Vault Baseline Frame">
                   </div>
                 </div>
                 <div class="frame-card">
-                  <span class="frame-caption">Frame 2: Reacted (t=&Delta;t)</span>
+                  <span class="frame-caption">Frame 2: Reagent (t=0s)</span>
                   <div class="frame-aspect">
-                    <img id="vault-detail-frame2" class="evidence-thumbnail" alt="Vault Reacted Frame">
+                    <img id="vault-detail-frame2" class="evidence-thumbnail" alt="Vault Reagent Frame">
+                  </div>
+                </div>
+                <div class="frame-card">
+                  <span class="frame-caption">Frame 3: Reacted (t=5s)</span>
+                  <div class="frame-aspect">
+                    <img id="vault-detail-frame3" class="evidence-thumbnail" alt="Vault Reacted Frame">
                   </div>
                 </div>
               </div>
@@ -401,7 +486,19 @@
             <div class="telemetry-column">
               <div class="telemetry-table">
                 <div class="telemetry-row">
-                  <span class="telemetry-key">Perceptual Shift (&Delta;E)</span>
+                  <span class="telemetry-key">Operator (Uploaded By)</span>
+                  <span id="vault-detail-operator" class="telemetry-val font-mono">&mdash;</span>
+                </div>
+                <div class="telemetry-row">
+                  <span class="telemetry-key">Hash Chain Status</span>
+                  <span id="vault-detail-chain-status" class="telemetry-val font-mono">&mdash;</span>
+                </div>
+                <div class="telemetry-row">
+                  <span class="telemetry-key">AI Kit Status</span>
+                  <span id="vault-detail-ai-status" class="telemetry-val font-mono">&mdash;</span>
+                </div>
+                <div class="telemetry-row">
+                  <span class="telemetry-key">Reaction Shift (&Delta;E&#8320;&#8320;)</span>
                   <span id="vault-detail-delta-e" class="telemetry-val font-mono font-bold text-blue">&mdash;</span>
                 </div>
                 <div class="telemetry-row">
@@ -430,6 +527,45 @@
       <p>NarcoTest Vision (NTV) &bull; IEEE-830 Compliant Cryptographic Evidence Architecture</p>
     </div>
   </footer>
+
+  <!-- Operator Login Modal -->
+  <div id="login-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="badge-tag">Operator Authentication</span>
+          <h2 id="login-modal-title" class="modal-title">Operator Sign In</h2>
+        </div>
+        <button id="btn-close-login" class="modal-close-btn" type="button" aria-label="Close login dialog">&times;</button>
+      </div>
+      <p class="modal-subtitle">
+        Viewing the Evidence Vault and Reports is public. Starting a new field test requires a provisioned IIITL operator account.
+      </p>
+
+      <form id="login-form" class="login-form" novalidate>
+        <div class="form-group">
+          <label for="login-email" class="form-label">IIITL Operator Email</label>
+          <input id="login-email" class="form-input font-mono" type="email" autocomplete="username" placeholder="lit2025001@iiitl.ac.in" required>
+          <span class="form-hint">Provisioned accounts: l{it|cs|ci|cb}2025001&ndash;060@iiitl.ac.in</span>
+        </div>
+
+        <div class="form-group">
+          <label for="login-password" class="form-label">Password</label>
+          <div class="password-input-wrap">
+            <input id="login-password" class="form-input font-mono" type="password" autocomplete="current-password" placeholder="Enter operator password" required>
+            <button id="btn-toggle-password" class="password-toggle-btn" type="button" aria-label="Show or hide password">Show</button>
+          </div>
+        </div>
+
+        <div id="login-error-alert" class="alert alert-danger hidden" role="alert"></div>
+
+        <div class="modal-actions">
+          <button id="btn-cancel-login" class="btn btn-secondary" type="button">Cancel</button>
+          <button id="btn-login-submit" class="btn btn-primary" type="submit">Sign In</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Modular Scripts (Vanilla ES6, Zero Build Toolchain) -->
   <script type="module" src="colorMath.js"></script>

@@ -198,6 +198,251 @@ code, pre {
   flex-shrink: 0;
 }
 
+.header-right-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.auth-header-control {
+  display: flex;
+  align-items: center;
+}
+
+.auth-user-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  background: var(--success-light);
+  border: 1px solid var(--success-border);
+  color: #065F46;
+  padding: 0.35rem 0.75rem;
+  border-radius: var(--radius-full);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.auth-user-email {
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+
+.btn-logout-link {
+  border: none;
+  background: transparent;
+  color: #B91C1C;
+  font-family: inherit;
+  font-size: 0.725rem;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+}
+
+.btn-logout-link:hover {
+  background: var(--danger-light);
+}
+
+.auth-gate-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  flex-wrap: wrap;
+}
+
+.auth-gate-banner.logged-out {
+  background: var(--pending-light);
+  border-color: var(--pending-border);
+  color: #92400E;
+}
+
+.auth-gate-banner.logged-in {
+  background: var(--success-light);
+  border-color: var(--success-border);
+  color: #065F46;
+}
+
+.auth-gate-info strong {
+  display: block;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  margin-bottom: 0.15rem;
+}
+
+.auth-gate-info p {
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.vault-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  flex-wrap: wrap;
+}
+
+.vault-search-bar {
+  width: 100%;
+}
+
+.vault-search-input {
+  width: 100%;
+  padding: 0.625rem 0.875rem;
+  font-family: inherit;
+  font-size: 0.875rem;
+  color: var(--text-main);
+  background: #FFFFFF;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.vault-search-input:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.modal-card {
+  width: 100%;
+  max-width: 440px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.15);
+  padding: 1.5rem;
+}
+
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.modal-title {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: var(--text-main);
+  letter-spacing: -0.02em;
+}
+
+.modal-close-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0.25rem;
+}
+
+.modal-close-btn:hover {
+  color: var(--text-main);
+}
+
+.modal-subtitle {
+  font-size: 0.8125rem;
+  color: var(--text-muted);
+  margin-bottom: 1.25rem;
+  line-height: 1.45;
+}
+
+.login-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.form-label {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--text-main);
+}
+
+.form-input {
+  width: 100%;
+  padding: 0.625rem 0.75rem;
+  font-size: 0.875rem;
+  color: var(--text-main);
+  background: #FFFFFF;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.form-input:focus {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.15);
+}
+
+.form-hint {
+  font-size: 0.725rem;
+  color: var(--text-muted);
+}
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input-wrap .form-input {
+  padding-right: 4rem;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 0.5rem;
+  border: none;
+  background: #F1F5F9;
+  color: var(--text-sub);
+  font-family: inherit;
+  font-size: 0.725rem;
+  font-weight: 600;
+  padding: 0.25rem 0.5rem;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.password-toggle-btn:hover {
+  background: #E2E8F0;
+  color: var(--text-main);
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.625rem;
+  margin-top: 0.25rem;
+}
+
 /* =============================================================================
    Main View Containers & Common Layout
    ============================================================================= */
@@ -749,6 +994,130 @@ code, pre {
   display: block;
 }
 
+/* View 2 Step 0: Live Kit Check (AI) & Preparation/Reagent Boxes */
+.kit-check-box {
+  background: #F8FAFC;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 1rem;
+}
+
+.kit-check-desc {
+  font-size: 0.8125rem;
+  color: var(--text-main);
+  line-height: 1.45;
+}
+
+.kit-progress {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  margin-top: 0.875rem;
+  padding: 0.625rem 0.75rem;
+  background: var(--primary-light);
+  border: 1px solid var(--primary-border);
+  border-radius: var(--radius-md);
+  color: var(--primary-hover);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.kit-mini-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid #BFDBFE;
+  border-top-color: var(--primary);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+  flex-shrink: 0;
+}
+
+.kit-result-panel {
+  margin-top: 0.875rem;
+  padding: 0.875rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: #FFFFFF;
+}
+
+.kit-result-panel.status-verified {
+  background: var(--success-light);
+  border-color: var(--success-border);
+}
+
+.kit-result-panel.status-not-verified {
+  background: var(--danger-light);
+  border-color: var(--danger-border);
+}
+
+.kit-result-panel.status-inconclusive {
+  background: var(--pending-light);
+  border-color: var(--pending-border);
+}
+
+.kit-result-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.5rem;
+}
+
+.kit-confidence-text {
+  font-family: var(--font-mono);
+  font-size: 0.725rem;
+  font-weight: 700;
+  color: var(--text-sub);
+}
+
+.kit-result-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  font-size: 0.78rem;
+  color: var(--text-main);
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.kit-meta-label {
+  font-weight: 700;
+  color: var(--text-sub);
+}
+
+.kit-demo-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.kit-demo-actions .btn {
+  width: 100%;
+}
+
+.evidence-frames-grid-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.vault-badges-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.35rem;
+}
+
+.ai-pill-compact {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
 /* View 2 Preparation and Reagent Instruction Boxes */
 .prep-instruction-box {
   background: #F8FAFC;
@@ -1282,6 +1651,16 @@ code, pre {
     gap: 0.75rem;
   }
 
+  .header-right-controls {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .auth-header-control {
+    justify-content: flex-end;
+  }
+
   .nav-bar {
     width: 100%;
     display: flex;
@@ -1317,6 +1696,19 @@ code, pre {
 
   .vault-header-row .btn {
     width: 100%;
+  }
+
+  .evidence-frames-grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .vault-badges-stack {
+    align-items: flex-start;
+  }
+
+  .vault-card-header {
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .telemetry-fix-box {
