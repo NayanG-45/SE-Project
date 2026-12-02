@@ -91,7 +91,15 @@ function createSchema() {
       gps_lat REAL NOT NULL,
       gps_lng REAL NOT NULL,
       server_timestamp TEXT NOT NULL,
+      uploaded_by TEXT NOT NULL DEFAULT 'anonymous',
       sha256_hash TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS sessions (
+      token TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      expires_at TEXT NOT NULL
     );
   `;
 
@@ -108,12 +116,15 @@ function createSchema() {
         if (!colNames.includes('delta_e_pre')) {
           db.exec("ALTER TABLE evidence_records ADD COLUMN delta_e_pre REAL NOT NULL DEFAULT 0.0");
         }
+        if (!colNames.includes('uploaded_by')) {
+          db.exec("ALTER TABLE evidence_records ADD COLUMN uploaded_by TEXT NOT NULL DEFAULT 'anonymous'");
+        }
       }
     } catch (migErr) {
       // Ignore migration errors if any
     }
   } else if (dbDriver === 'sqlite3') {
-    db.run(schemaSql, (err) => {
+    db.exec(schemaSql, (err) => {
       if (err) console.error('[DB] Schema initialization failed:', err);
     });
   }
@@ -133,8 +144,8 @@ function insertEvidenceRecord(record) {
     const sql = `
       INSERT INTO evidence_records (
         case_id, frame_1, frame_2, frame_3, delta_e_pre, delta_e, matched_result,
-        gps_lat, gps_lng, server_timestamp, sha256_hash
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        gps_lat, gps_lng, server_timestamp, uploaded_by, sha256_hash
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
 
     const params = [
@@ -148,6 +159,7 @@ function insertEvidenceRecord(record) {
       Number(record.gps_lat),
       Number(record.gps_lng),
       String(record.server_timestamp),
+      String(record.uploaded_by || 'anonymous'),
       String(record.sha256_hash)
     ];
 
@@ -179,7 +191,7 @@ function getAllEvidenceRecords() {
 
   return new Promise((resolve, reject) => {
     const sql = `
-      SELECT case_id, delta_e_pre, delta_e, matched_result, gps_lat, gps_lng, server_timestamp, sha256_hash
+      SELECT case_id, delta_e_pre, delta_e, matched_result, gps_lat, gps_lng, server_timestamp, uploaded_by, sha256_hash
       FROM evidence_records
       ORDER BY server_timestamp DESC
     `;
@@ -231,10 +243,80 @@ function getEvidenceRecordById(case_id) {
   });
 }
 
+function createSession(token, email, createdAt, expiresAt) {
+  if (!db) initDatabase();
+
+  return new Promise((resolve, reject) => {
+    const sql = `INSERT INTO sessions (token, email, created_at, expires_at) VALUES (?, ?, ?, ?)`;
+    const params = [String(token), String(email), String(createdAt), String(expiresAt)];
+
+    if (dbDriver === 'better-sqlite3' || dbDriver === 'node-sqlite') {
+      try {
+        db.prepare(sql).run(...params);
+        resolve({ token, email, created_at: createdAt, expires_at: expiresAt });
+      } catch (err) {
+        reject(err);
+      }
+    } else {
+      db.run(sql, params, function (err) {
+        if (err) return reject(err);
+        resolve({ token, email, created_at: createdAt, expires_at: expiresAt });
+      });
+    }
+  });
+}
+
+function getSession(token) {
+  if (!db) initDatabase();
+
+  return new Promise((resolve, reject) => {
+    const sql = `SELECT token, email, created_at, expires_at FROM sessions WHERE token = ?`;
+
+    if (dbDriver === 'better-sqlite3' || dbDriver === 'node-sqlite') {
+      try {
+        const row = db.prepare(sql).get(token);
+        resolve(row ? { ...row } : null);
+      } catch (err) {
+        reject(err);
+      }
+    } else {
+      db.get(sql, [token], (err, row) => {
+        if (err) return reject(err);
+        resolve(row || null);
+      });
+    }
+  });
+}
+
+function deleteSession(token) {
+  if (!db) initDatabase();
+
+  return new Promise((resolve, reject) => {
+    const sql = `DELETE FROM sessions WHERE token = ?`;
+
+    if (dbDriver === 'better-sqlite3' || dbDriver === 'node-sqlite') {
+      try {
+        db.prepare(sql).run(token);
+        resolve();
+      } catch (err) {
+        reject(err);
+      }
+    } else {
+      db.run(sql, [token], (err) => {
+        if (err) return reject(err);
+        resolve();
+      });
+    }
+  });
+}
+
 module.exports = {
   initDatabase,
   insertEvidenceRecord,
   getAllEvidenceRecords,
   getEvidenceRecordById,
+  createSession,
+  getSession,
+  deleteSession,
   DB_PATH
 };

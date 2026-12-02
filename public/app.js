@@ -32,6 +32,8 @@ const CAPTURE_MAX_WIDTH = 480;  // Max width for lightweight payload
 const ROI_SIZE = 100;           // Fixed 100x100 px centered reticle sampling zone
 
 // Central Application State
+const AUTH_STORAGE_KEY = 'ntv_auth_session';
+
 const state = {
   activeView: 'view-permissions',
   cameraGranted: false,
@@ -41,7 +43,11 @@ const state = {
   isCapturing: false,
   frame1: null,
   frame2: null,
-  frame3: null
+  frame3: null,
+  authToken: null,
+  authEmail: null,
+  pendingAction: null,
+  vaultRecordsCache: []
 };
 
 // DOM ID Mapping Table
@@ -49,6 +55,25 @@ const ID_MAP = {
   // Navigation
   navBtnTest: 'nav-btn-test',
   navBtnVault: 'nav-btn-vault',
+
+  // Auth Header, Gate & Modal
+  btnOpenLogin: 'btn-open-login',
+  authUserPill: 'auth-user-pill',
+  authUserEmail: 'auth-user-email',
+  btnLogout: 'btn-logout',
+  uploadAuthBanner: 'upload-auth-banner',
+  uploadAuthTitle: 'upload-auth-title',
+  uploadAuthDesc: 'upload-auth-desc',
+  btnGateLogin: 'btn-gate-login',
+  loginModal: 'login-modal',
+  btnCloseLogin: 'btn-close-login',
+  btnCancelLogin: 'btn-cancel-login',
+  loginForm: 'login-form',
+  loginEmail: 'login-email',
+  loginPassword: 'login-password',
+  btnTogglePassword: 'btn-toggle-password',
+  loginErrorAlert: 'login-error-alert',
+  btnLoginSubmit: 'btn-login-submit',
 
   // Views
   viewPermissions: 'view-permissions',
@@ -97,6 +122,8 @@ const ID_MAP = {
 
   // View 4: Evidence Vault
   btnRefreshVault: 'btn-refresh-vault',
+  vaultCountBadge: 'vault-count-badge',
+  vaultSearchInput: 'vault-search-input',
   vaultRecordsBody: 'vault-records-body',
   tamperVerificationBanner: 'tamper-verification-banner',
   vaultCaseDetail: 'vault-case-detail',
@@ -104,8 +131,10 @@ const ID_MAP = {
   btnCloseVaultDetail: 'btn-close-vault-detail',
   vaultDetailFrame1: 'vault-detail-frame1',
   vaultDetailFrame2: 'vault-detail-frame2',
+  vaultDetailFrame3: 'vault-detail-frame3',
   vaultDetailDeltaE: 'vault-detail-delta-e',
   vaultDetailGps: 'vault-detail-gps',
+  vaultDetailOperator: 'vault-detail-operator',
   vaultDetailResult: 'vault-detail-result'
 };
 
@@ -125,6 +154,169 @@ const elements = new Proxy({}, {
 function addSafeListener(el, event, handler) {
   if (el && typeof el.addEventListener === 'function') {
     el.addEventListener(event, handler);
+  }
+}
+
+/* =============================================================================
+   Operator Authentication (Required Only for Uploading / Locking Tests)
+   ============================================================================= */
+function updateAuthUI() {
+  const isLoggedIn = Boolean(state.authToken && state.authEmail);
+
+  if (elements.btnOpenLogin) {
+    elements.btnOpenLogin.classList.toggle('hidden', isLoggedIn);
+  }
+  if (elements.authUserPill) {
+    elements.authUserPill.classList.toggle('hidden', !isLoggedIn);
+  }
+  if (elements.authUserEmail) {
+    elements.authUserEmail.textContent = isLoggedIn ? state.authEmail : '';
+  }
+
+  if (elements.uploadAuthBanner) {
+    elements.uploadAuthBanner.classList.toggle('logged-in', isLoggedIn);
+    elements.uploadAuthBanner.classList.toggle('logged-out', !isLoggedIn);
+  }
+  if (elements.uploadAuthTitle) {
+    elements.uploadAuthTitle.textContent = isLoggedIn
+      ? `Authenticated Uploader: ${state.authEmail}`
+      : 'Login Required to Upload';
+  }
+  if (elements.uploadAuthDesc) {
+    elements.uploadAuthDesc.textContent = isLoggedIn
+      ? 'You are authorized to capture, cryptographically seal, and upload new test evidence.'
+      : 'Anyone can browse the website and inspect the Evidence Vault. Sign in with an authorized IIITL account to capture and upload new evidence.';
+  }
+  if (elements.btnGateLogin) {
+    elements.btnGateLogin.classList.toggle('hidden', isLoggedIn);
+  }
+}
+
+function saveAuthSession(token, email) {
+  state.authToken = token;
+  state.authEmail = email;
+  try {
+    localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify({ token, email }));
+  } catch {
+    // Ignore storage quota errors
+  }
+  updateAuthUI();
+}
+
+function clearAuthSession() {
+  state.authToken = null;
+  state.authEmail = null;
+  try {
+    localStorage.removeItem(AUTH_STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  updateAuthUI();
+}
+
+async function restoreAuthSession() {
+  try {
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) {
+      updateAuthUI();
+      return;
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.token) {
+      clearAuthSession();
+      return;
+    }
+
+    const res = await fetch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${parsed.token}` }
+    });
+    if (!res.ok) {
+      clearAuthSession();
+      return;
+    }
+    const data = await res.json();
+    saveAuthSession(parsed.token, data.email || parsed.email);
+  } catch {
+    clearAuthSession();
+  }
+}
+
+function openLoginModal(pendingAction = null) {
+  state.pendingAction = pendingAction;
+  if (elements.loginErrorAlert) {
+    elements.loginErrorAlert.classList.add('hidden');
+    elements.loginErrorAlert.textContent = '';
+  }
+  if (elements.loginModal) {
+    elements.loginModal.classList.remove('hidden');
+  }
+  if (elements.loginEmail) {
+    elements.loginEmail.focus();
+  }
+}
+
+function closeLoginModal() {
+  state.pendingAction = null;
+  if (elements.loginModal) {
+    elements.loginModal.classList.add('hidden');
+  }
+}
+
+async function handleLoginSubmit(e) {
+  e.preventDefault();
+  if (elements.loginErrorAlert) {
+    elements.loginErrorAlert.classList.add('hidden');
+    elements.loginErrorAlert.textContent = '';
+  }
+
+  const email = elements.loginEmail ? elements.loginEmail.value.trim() : '';
+  const password = elements.loginPassword ? elements.loginPassword.value : '';
+
+  if (elements.btnLoginSubmit) elements.btnLoginSubmit.disabled = true;
+
+  try {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.error || `Login failed (HTTP ${res.status})`);
+    }
+
+    saveAuthSession(data.token, data.email);
+    if (elements.loginPassword) elements.loginPassword.value = '';
+
+    const nextAction = state.pendingAction;
+    closeLoginModal();
+
+    if (nextAction === 'start-test' && state.cameraGranted && state.gpsGranted) {
+      openCameraAndAlign();
+    }
+  } catch (err) {
+    if (elements.loginErrorAlert) {
+      elements.loginErrorAlert.textContent = err.message;
+      elements.loginErrorAlert.classList.remove('hidden');
+    }
+  } finally {
+    if (elements.btnLoginSubmit) elements.btnLoginSubmit.disabled = false;
+  }
+}
+
+async function handleLogout() {
+  const token = state.authToken;
+  clearAuthSession();
+  if (token) {
+    fetch('/api/auth/logout', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` }
+    }).catch(() => {});
+  }
+  if (state.activeView === 'view-capture') {
+    stopCamera();
+    switchView('view-permissions');
   }
 }
 
@@ -275,6 +467,11 @@ async function requestHardwarePermissions() {
  * Displays preparation instructions and "Capture Baseline Sample (Frame 1)" button.
  */
 async function openCameraAndAlign() {
+  if (!state.authToken) {
+    openLoginModal('start-test');
+    return;
+  }
+
   if (!state.cameraGranted || !state.gpsGranted) {
     switchView('view-permissions');
     return;
@@ -291,6 +488,7 @@ async function openCameraAndAlign() {
   if (elements.captureStepPrep) elements.captureStepPrep.classList.remove('hidden');
   if (elements.captureStepReagent) elements.captureStepReagent.classList.add('hidden');
   if (elements.btnCaptureBaseline) elements.btnCaptureBaseline.disabled = false;
+  if (elements.btnStartReaction) elements.btnStartReaction.disabled = false;
 
   try {
     let stream;
@@ -519,6 +717,12 @@ function abortCapture(reason) {
    View 3: Local Mathematical Analysis & Lock-Before-Display Protocol
    ============================================================================= */
 async function processAndLockEvidence(frame1, frame2, frame3, analysis) {
+  if (!state.authToken) {
+    openLoginModal();
+    switchView('view-permissions');
+    return;
+  }
+
   switchView('view-analysis');
 
   // Lock-Before-Display: Show locking spinner, do NOT display result yet
@@ -539,9 +743,17 @@ async function processAndLockEvidence(frame1, frame2, frame3, analysis) {
 
     const res = await fetch('/api/lock', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${state.authToken}`
+      },
       body: JSON.stringify(payload)
     });
+
+    if (res.status === 401) {
+      clearAuthSession();
+      throw new Error('Authentication expired or missing. Please log in to upload evidence.');
+    }
 
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
@@ -577,6 +789,109 @@ function renderLockedReport(record) {
 /* =============================================================================
    View 4: Read-Only Evidence Vault & Live Tamper Verifier (Stacked Mobile Cards)
    ============================================================================= */
+function renderVaultRecords(records) {
+  if (!elements.vaultRecordsBody) return;
+
+  if (elements.vaultCountBadge) {
+    elements.vaultCountBadge.textContent = `${records.length} record${records.length === 1 ? '' : 's'}`;
+  }
+
+  if (!records || records.length === 0) {
+    const hasFilter = elements.vaultSearchInput && elements.vaultSearchInput.value.trim().length > 0;
+    elements.vaultRecordsBody.innerHTML = hasFilter
+      ? '<div class="vault-empty-state">No evidence records match your search filter.</div>'
+      : '<div class="vault-empty-state">No evidence records committed to the vault yet.</div>';
+    return;
+  }
+
+  elements.vaultRecordsBody.innerHTML = '';
+  records.forEach(rec => {
+    const card = document.createElement('div');
+    card.className = 'evidence-vault-card';
+
+    let badgeClass = 'badge-pending';
+    if (rec.matched_result && rec.matched_result.includes('POSITIVE')) {
+      badgeClass = 'badge-success';
+    } else if (rec.matched_result && rec.matched_result.includes('NEGATIVE')) {
+      badgeClass = 'badge-pending';
+    } else if (rec.matched_result && rec.matched_result.includes('INCONCLUSIVE')) {
+      badgeClass = 'badge-danger';
+    }
+
+    card.innerHTML = `
+      <div class="vault-card-header">
+        <div class="case-id-group">
+          <span class="card-field-label">Case Identifier</span>
+          <span class="case-id-mono">${escapeHtml(rec.case_id)}</span>
+        </div>
+        <span class="badge ${badgeClass}">
+          ${escapeHtml(rec.matched_result)}
+        </span>
+      </div>
+
+      <div class="vault-card-telemetry">
+        <div class="telemetry-cell">
+          <span class="card-field-label">Timestamp (UTC)</span>
+          <span class="telemetry-value">${new Date(rec.server_timestamp).toUTCString()}</span>
+        </div>
+        <div class="telemetry-cell">
+          <span class="card-field-label">Submitted By</span>
+          <span class="telemetry-value">${escapeHtml(rec.uploaded_by || 'anonymous')}</span>
+        </div>
+        <div class="telemetry-cell">
+          <span class="card-field-label">Pre-Shift (&Delta;E&#8321;&#8594;&#8322;)</span>
+          <span class="telemetry-value highlight">${rec.delta_e_pre !== undefined ? Number(rec.delta_e_pre).toFixed(4) : '0.0000'}</span>
+        </div>
+        <div class="telemetry-cell">
+          <span class="card-field-label">Reaction Shift (&Delta;E&#8322;&#8594;&#8323;)</span>
+          <span class="telemetry-value highlight">${Number(rec.delta_e).toFixed(4)}</span>
+        </div>
+        <div class="telemetry-cell full-width">
+          <span class="card-field-label">GPS Coordinate Fix</span>
+          <span class="telemetry-value">${Number(rec.gps_lat).toFixed(6)}, ${Number(rec.gps_lng).toFixed(6)}</span>
+        </div>
+      </div>
+
+      <div class="vault-card-actions">
+        <button class="btn btn-secondary btn-sm btn-verify" data-case-id="${escapeHtml(rec.case_id)}" type="button">
+          <svg class="btn-svg" viewBox="0 0 20 20" fill="currentColor">
+            <path fill-rule="evenodd" d="M2.166 4.999A11.954 11.954 0 0010 1.944 11.954 11.954 0 0017.834 5c.11.65.166 1.32.166 2.001 0 5.225-3.34 9.67-8 11.317C5.34 16.67 2 12.225 2 7c0-.682.057-1.35.166-2.001zm11.541 3.708a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
+          </svg>
+          <span>Verify Integrity</span>
+        </button>
+        <a href="/report.html?id=${encodeURIComponent(rec.case_id)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm btn-view-report">
+          <span>View Official Report &nearr;</span>
+        </a>
+      </div>
+    `;
+    elements.vaultRecordsBody.appendChild(card);
+  });
+
+  // Attach click listeners for integrity verification
+  elements.vaultRecordsBody.querySelectorAll('.btn-verify').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      verifyRecordIntegrity(btn.dataset.caseId);
+    });
+  });
+}
+
+function filterVaultRecords() {
+  const query = elements.vaultSearchInput ? elements.vaultSearchInput.value.trim().toLowerCase() : '';
+  if (!query) {
+    renderVaultRecords(state.vaultRecordsCache);
+    return;
+  }
+  const filtered = state.vaultRecordsCache.filter(rec => {
+    return (
+      String(rec.case_id || '').toLowerCase().includes(query) ||
+      String(rec.matched_result || '').toLowerCase().includes(query) ||
+      String(rec.uploaded_by || '').toLowerCase().includes(query)
+    );
+  });
+  renderVaultRecords(filtered);
+}
+
 async function loadVaultRecords() {
   if (elements.vaultRecordsBody) {
     elements.vaultRecordsBody.innerHTML = '<div class="vault-empty-state">Fetching locked evidence records...</div>';
@@ -592,83 +907,8 @@ async function loadVaultRecords() {
     const res = await fetch('/api/evidence');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const records = await res.json();
-
-    if (!records || records.length === 0) {
-      if (elements.vaultRecordsBody) {
-        elements.vaultRecordsBody.innerHTML = '<div class="vault-empty-state">No evidence records committed to the vault yet.</div>';
-      }
-      return;
-    }
-
-    if (elements.vaultRecordsBody) {
-      elements.vaultRecordsBody.innerHTML = '';
-      records.forEach(rec => {
-        const card = document.createElement('div');
-        card.className = 'evidence-vault-card';
-
-        let badgeClass = 'badge-pending';
-        if (rec.matched_result && rec.matched_result.includes('POSITIVE')) {
-          badgeClass = 'badge-success';
-        } else if (rec.matched_result && rec.matched_result.includes('NEGATIVE')) {
-          badgeClass = 'badge-pending';
-        } else if (rec.matched_result && rec.matched_result.includes('INCONCLUSIVE')) {
-          badgeClass = 'badge-danger';
-        }
-
-        card.innerHTML = `
-          <div class="vault-card-header">
-            <div class="case-id-group">
-              <span class="card-field-label">Case Identifier</span>
-              <span class="case-id-mono">${escapeHtml(rec.case_id)}</span>
-            </div>
-            <span class="badge ${badgeClass}">
-              ${escapeHtml(rec.matched_result)}
-            </span>
-          </div>
-
-          <div class="vault-card-telemetry">
-            <div class="telemetry-cell">
-              <span class="card-field-label">Timestamp (UTC)</span>
-              <span class="telemetry-value">${new Date(rec.server_timestamp).toUTCString()}</span>
-            </div>
-            <div class="telemetry-cell">
-              <span class="card-field-label">Pre-Shift (&Delta;E&#8321;&#8594;&#8322;)</span>
-              <span class="telemetry-value highlight">${rec.delta_e_pre !== undefined ? Number(rec.delta_e_pre).toFixed(4) : '0.0000'}</span>
-            </div>
-            <div class="telemetry-cell">
-              <span class="card-field-label">Reaction Shift (&Delta;E&#8322;&#8594;&#8323;)</span>
-              <span class="telemetry-value highlight">${Number(rec.delta_e).toFixed(4)}</span>
-            </div>
-            <div class="telemetry-cell">
-              <span class="card-field-label">GPS Coordinate Fix</span>
-              <span class="telemetry-value">${Number(rec.gps_lat).toFixed(6)}, ${Number(rec.gps_lng).toFixed(6)}</span>
-            </div>
-          </div>
-
-          <div class="vault-card-actions">
-            <button class="btn btn-secondary btn-sm btn-verify" data-case-id="${escapeHtml(rec.case_id)}" type="button">
-              <svg class="btn-svg" viewBox="0 0 20 20" fill="currentColor">
-                <path fill-rule="evenodd" d="M2.166 4.999A11.954 11.954 0 0010 1.944 11.954 11.954 0 0017.834 5c.11.65.166 1.32.166 2.001 0 5.225-3.34 9.67-8 11.317C5.34 16.67 2 12.225 2 7c0-.682.057-1.35.166-2.001zm11.541 3.708a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
-              </svg>
-              <span>Verify Integrity</span>
-            </button>
-            <a href="/report.html?id=${encodeURIComponent(rec.case_id)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm btn-view-report">
-              <span>View Official Report &nearr;</span>
-            </a>
-          </div>
-        `;
-        elements.vaultRecordsBody.appendChild(card);
-      });
-
-      // Attach click listeners for integrity verification
-      elements.vaultRecordsBody.querySelectorAll('.btn-verify').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          verifyRecordIntegrity(btn.dataset.caseId);
-        });
-      });
-    }
-
+    state.vaultRecordsCache = Array.isArray(records) ? records : [];
+    filterVaultRecords();
   } catch (err) {
     if (elements.vaultRecordsBody) {
       elements.vaultRecordsBody.innerHTML = `<div class="alert alert-danger">Failed to load vault records: ${err.message}</div>`;
@@ -728,8 +968,10 @@ async function verifyRecordIntegrity(caseId) {
       if (elements.vaultDetailCaseId) elements.vaultDetailCaseId.textContent = result.record.case_id;
       if (elements.vaultDetailFrame1) elements.vaultDetailFrame1.src = result.record.frame_1;
       if (elements.vaultDetailFrame2) elements.vaultDetailFrame2.src = result.record.frame_2;
+      if (elements.vaultDetailFrame3) elements.vaultDetailFrame3.src = result.record.frame_3 || result.record.frame_2;
       if (elements.vaultDetailDeltaE) elements.vaultDetailDeltaE.textContent = Number(result.record.delta_e).toFixed(4);
       if (elements.vaultDetailGps) elements.vaultDetailGps.textContent = `${Number(result.record.gps_lat).toFixed(6)}, ${Number(result.record.gps_lng).toFixed(6)}`;
+      if (elements.vaultDetailOperator) elements.vaultDetailOperator.textContent = result.record.uploaded_by || 'anonymous';
       if (elements.vaultDetailResult) elements.vaultDetailResult.textContent = result.record.matched_result;
       if (elements.vaultCaseDetail) elements.vaultCaseDetail.classList.remove('hidden');
     }
@@ -765,6 +1007,23 @@ function initEventListeners() {
   addSafeListener(elements.navBtnTest, 'click', () => switchView('view-permissions'));
   addSafeListener(elements.navBtnVault, 'click', () => switchView('view-vault'));
 
+  // Auth Events
+  addSafeListener(elements.btnOpenLogin, 'click', () => openLoginModal());
+  addSafeListener(elements.btnGateLogin, 'click', () => openLoginModal());
+  addSafeListener(elements.btnCloseLogin, 'click', closeLoginModal);
+  addSafeListener(elements.btnCancelLogin, 'click', closeLoginModal);
+  addSafeListener(elements.btnLogout, 'click', handleLogout);
+  addSafeListener(elements.loginForm, 'submit', handleLoginSubmit);
+  addSafeListener(elements.btnTogglePassword, 'click', () => {
+    if (!elements.loginPassword || !elements.btnTogglePassword) return;
+    const isPassword = elements.loginPassword.type === 'password';
+    elements.loginPassword.type = isPassword ? 'text' : 'password';
+    elements.btnTogglePassword.textContent = isPassword ? 'Hide' : 'Show';
+  });
+  addSafeListener(elements.loginModal, 'click', (e) => {
+    if (e.target === elements.loginModal) closeLoginModal();
+  });
+
   // View 1 Events
   addSafeListener(elements.btnRequestPerms, 'click', requestHardwarePermissions);
   addSafeListener(elements.btnStartTest, 'click', openCameraAndAlign);
@@ -787,6 +1046,7 @@ function initEventListeners() {
 
   // View 4 Events
   addSafeListener(elements.btnRefreshVault, 'click', loadVaultRecords);
+  addSafeListener(elements.vaultSearchInput, 'input', filterVaultRecords);
   addSafeListener(elements.btnCloseVaultDetail, 'click', () => {
     if (elements.vaultCaseDetail) elements.vaultCaseDetail.classList.add('hidden');
   });
@@ -794,6 +1054,9 @@ function initEventListeners() {
   if (elements.btnStartTest) {
     elements.btnStartTest.disabled = true;
   }
+
+  updateAuthUI();
+  restoreAuthSession();
 }
 
 // Attach listeners immediately or wait for DOMContentLoaded if parsing

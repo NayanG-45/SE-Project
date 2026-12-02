@@ -22,25 +22,38 @@ const {
   initDatabase,
   insertEvidenceRecord,
   getAllEvidenceRecords,
-  getEvidenceRecordById
+  getEvidenceRecordById,
+  createSession,
+  getSession,
+  deleteSession
 } = require('./db');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 // Initialize database schema on startup
 initDatabase();
 
 // Middleware
 app.use(cors());
-// 10MB payload limit to accommodate two Base64 JPEG frame strings (README.md Section 9)
+// 10MB payload limit to accommodate three Base64 JPEG frame strings
 app.use(express.json({ limit: '10mb' }));
 
 /* =============================================================================
-   Hard Prohibition Enforcement: Forbid Mutating Routes (README.md Section 3)
-   405 Method Not Allowed on PUT, PATCH, DELETE across all /api endpoints.
+   Hard Prohibition Enforcement: Forbid Mutating Routes on Evidence Records
+   405 Method Not Allowed on PUT, PATCH, DELETE across /api/evidence and /api/lock.
    ============================================================================= */
-app.use('/api', (req, res, next) => {
+app.use('/api/evidence', (req, res, next) => {
+  if (['PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    return res.status(405).json({
+      error: 'Method Not Allowed — Evidence records are immutable and append-only.'
+    });
+  }
+  next();
+});
+
+app.use('/api/lock', (req, res, next) => {
   if (['PUT', 'PATCH', 'DELETE'].includes(req.method)) {
     return res.status(405).json({
       error: 'Method Not Allowed — Evidence records are immutable and append-only.'
@@ -53,9 +66,87 @@ app.use('/api', (req, res, next) => {
 app.use(express.static(path.join(__dirname, '..', 'public')));
 
 /**
+ * Validates operator credentials:
+ * - Email must be lit2025001@iiitl.ac.in through lit2025059@iiitl.ac.in (case-insensitive)
+ * - Password must be exactly 'lit@123'
+ */
+function validateOperatorCredentials(email, password) {
+  if (typeof email !== 'string' || typeof password !== 'string') {
+    return { valid: false, error: 'Email and password are required.' };
+  }
+
+  const normalizedEmail = email.trim().toLowerCase();
+  const match = /^lit2025(\d{3})@iiitl\.ac\.in$/.exec(normalizedEmail);
+  if (!match) {
+    return {
+      valid: false,
+      error: 'Access restricted to authorized IIITL accounts (lit2025001@iiitl.ac.in to lit2025059@iiitl.ac.in).'
+    };
+  }
+
+  const rollNumber = Number.parseInt(match[1], 10);
+  if (rollNumber < 1 || rollNumber > 59) {
+    return {
+      valid: false,
+      error: 'Account ID must be between lit2025001@iiitl.ac.in and lit2025059@iiitl.ac.in.'
+    };
+  }
+
+  if (password !== 'lit@123') {
+    return { valid: false, error: 'Incorrect password.' };
+  }
+
+  return { valid: true, email: normalizedEmail };
+}
+
+/**
+ * Extracts Bearer token from Authorization header.
+ */
+function extractBearerToken(req) {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) return null;
+  const token = authHeader.slice(7).trim();
+  return token || null;
+}
+
+/**
+ * Middleware: Ensures request is from an authenticated operator before allowing uploads/locks.
+ */
+async function requireAuth(req, res, next) {
+  try {
+    const token = extractBearerToken(req);
+    if (!token) {
+      return res.status(401).json({
+        error: 'Authentication required. Please log in to upload and lock evidence.'
+      });
+    }
+
+    const session = await getSession(token);
+    if (!session) {
+      return res.status(401).json({
+        error: 'Invalid or expired session. Please log in again.'
+      });
+    }
+
+    if (Date.now() > Date.parse(session.expires_at)) {
+      await deleteSession(token).catch(() => {});
+      return res.status(401).json({
+        error: 'Session expired. Please log in again.'
+      });
+    }
+
+    req.operator = { email: session.email, token: session.token };
+    next();
+  } catch (err) {
+    console.error('[Auth] Session validation error:', err);
+    return res.status(500).json({ error: 'Authentication verification failed.' });
+  }
+}
+
+/**
  * 8. Cryptographic Integrity & Canonical Hashing Protocol
  * Strictly deterministic pipe-delimited canonical string to prevent formatting drift:
- * case_id|frame_1|frame_2|frame_3|delta_e_pre(4dp)|delta_e(4dp)|matched_result|gps_lat(6dp)|gps_lng(6dp)|server_timestamp
+ * case_id|frame_1|frame_2|frame_3|delta_e_pre(4dp)|delta_e(4dp)|matched_result|gps_lat(6dp)|gps_lng(6dp)|server_timestamp|uploaded_by
  *
  * @param {Object} record
  * @returns {string} SHA-256 hex digest (64 characters)
@@ -71,7 +162,8 @@ function computeEvidenceHash(record) {
     String(record.matched_result),
     Number(record.gps_lat).toFixed(6),
     Number(record.gps_lng).toFixed(6),
-    String(record.server_timestamp)
+    String(record.server_timestamp),
+    String(record.uploaded_by || 'anonymous')
   ].join('|');
 
   return crypto.createHash('sha256').update(canonicalPayload, 'utf8').digest('hex');
@@ -94,16 +186,65 @@ function generateCaseId() {
 }
 
 /* =============================================================================
+   Authentication Endpoints (Required Only for Uploading / Locking Evidence)
+   ============================================================================= */
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const { email, password } = req.body || {};
+    const check = validateOperatorCredentials(email, password);
+    if (!check.valid) {
+      return res.status(401).json({ error: check.error });
+    }
+
+    const token = crypto.randomBytes(32).toString('hex');
+    const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS).toISOString();
+
+    await createSession(token, check.email, createdAt, expiresAt);
+
+    return res.status(200).json({
+      token,
+      email: check.email,
+      expires_at: expiresAt
+    });
+  } catch (err) {
+    console.error('[API] POST /api/auth/login error:', err);
+    return res.status(500).json({ error: 'Failed to authenticate operator' });
+  }
+});
+
+app.get('/api/auth/me', requireAuth, (req, res) => {
+  return res.status(200).json({
+    authenticated: true,
+    email: req.operator.email
+  });
+});
+
+app.post('/api/auth/logout', async (req, res) => {
+  try {
+    const token = extractBearerToken(req);
+    if (token) {
+      await deleteSession(token);
+    }
+    return res.status(200).json({ ok: true });
+  } catch (err) {
+    console.error('[API] POST /api/auth/logout error:', err);
+    return res.status(500).json({ error: 'Failed to log out' });
+  }
+});
+
+/* =============================================================================
    REST API Endpoints (Append-Only Contract)
    ============================================================================= */
 
 /**
- * POST /api/lock
+ * POST /api/lock (Protected: requires valid operator login)
  * Receives: { frame_1, frame_2, frame_3, delta_e_pre, delta_e, matched_result, gps_lat, gps_lng }
- * Generates: case_id, server_timestamp, sha256_hash
+ * Generates: case_id, server_timestamp, uploaded_by, sha256_hash
  * Returns: 201 Created with full locked record
  */
-app.post('/api/lock', async (req, res) => {
+app.post('/api/lock', requireAuth, async (req, res) => {
   try {
     const { frame_1, frame_2, frame_3, delta_e_pre, delta_e, matched_result, gps_lat, gps_lng } = req.body;
 
@@ -147,7 +288,8 @@ app.post('/api/lock', async (req, res) => {
       matched_result,
       gps_lat,
       gps_lng,
-      server_timestamp
+      server_timestamp,
+      uploaded_by: req.operator.email
     };
 
     // Compute Cryptographic SHA-256 Seal

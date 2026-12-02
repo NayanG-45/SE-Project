@@ -32,20 +32,36 @@
       </div>
 
       <!-- Segmented Pill Navigation Tab Switcher -->
-      <nav class="nav-bar" aria-label="Main Navigation">
-        <button id="nav-btn-test" class="nav-btn active" type="button">
-          <svg class="nav-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-11a1 1 0 10-2 0v2H7a1 1 0 100 2h2v2a1 1 0 102 0v-2h2a1 1 0 100-2h-2V7z" clip-rule="evenodd" />
-          </svg>
-          <span>New Field Test</span>
-        </button>
-        <button id="nav-btn-vault" class="nav-btn" type="button">
-          <svg class="nav-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-            <path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd" />
-          </svg>
-          <span>Evidence Vault</span>
-        </button>
-      </nav>
+      <div class="header-right-controls">
+        <nav class="nav-bar" aria-label="Main Navigation">
+          <button id="nav-btn-test" class="nav-btn active" type="button">
+            <svg class="nav-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-11a1 1 0 10-2 0v2H7a1 1 0 100 2h2v2a1 1 0 102 0v-2h2a1 1 0 100-2h-2V7z" clip-rule="evenodd" />
+            </svg>
+            <span>New Field Test</span>
+          </button>
+          <button id="nav-btn-vault" class="nav-btn" type="button">
+            <svg class="nav-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd" />
+            </svg>
+            <span>Evidence Vault</span>
+          </button>
+        </nav>
+
+        <!-- Operator Auth Status Control -->
+        <div class="auth-header-control">
+          <button id="btn-open-login" class="btn btn-secondary btn-sm" type="button">
+            <svg class="btn-svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+              <path fill-rule="evenodd" d="M10 9a3 3 0 100-6 3 3 0 000 6zm-7 9a7 7 0 1114 0H3z" clip-rule="evenodd" />
+            </svg>
+            <span>Operator Login</span>
+          </button>
+          <div id="auth-user-pill" class="auth-user-pill hidden">
+            <span id="auth-user-email" class="auth-user-email"></span>
+            <button id="btn-logout" class="btn-logout-link" type="button">Logout</button>
+          </div>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -64,6 +80,19 @@
         </div>
 
         <div class="card p-6 mb-6">
+          <!-- Operator Upload Gate Banner -->
+          <div id="upload-auth-banner" class="auth-gate-banner logged-out mb-4">
+            <div class="auth-gate-info">
+              <strong id="upload-auth-title">Login Required to Upload</strong>
+              <p id="upload-auth-desc">
+                Anyone can browse the website and inspect the Evidence Vault. Sign in with an authorized IIITL account to capture and upload new evidence.
+              </p>
+            </div>
+            <button id="btn-gate-login" class="btn btn-primary btn-sm" type="button">
+              <span>Sign In to Upload</span>
+            </button>
+          </div>
+
           <div class="sensors-grid">
             <!-- Camera Status Card -->
             <div class="sensor-card">
@@ -76,7 +105,7 @@
                 </div>
                 <div class="sensor-meta">
                   <span class="sensor-name">Camera Stream</span>
-                  <span class="sensor-desc">Automated 2-frame optical sampling</span>
+                  <span class="sensor-desc">Automated 3-frame kinetic sampling</span>
                 </div>
               </div>
               <div class="sensor-badge-container">
@@ -141,7 +170,7 @@
           <span class="badge-tag">Reaction Sampling</span>
           <h2 class="section-heading">Live Chemical Capture</h2>
           <p class="section-subheading">
-            Align the reagent reaction vial within the center square. Frame 1 and Frame 2 will capture automatically to avoid human timing bias.
+            Align the reagent reaction vial within the center square. Three frames (dry baseline, t=0s post-reagent, and t=5s reacted) are captured to prevent timing bias and tampering.
           </p>
         </div>
 
@@ -348,20 +377,28 @@
          ========================================================================= -->
     <section id="view-vault" class="view-panel hidden">
       <div class="view-container max-w-1100">
-        <div class="vault-header-row mb-6">
+        <div class="vault-header-row mb-4">
           <div>
             <span class="badge-tag">Evidentiary Chain-of-Custody</span>
             <h2 class="section-heading">Evidence Vault</h2>
             <p class="section-subheading">
-              Permanent immutable records log. Click any record to verify byte-for-byte SHA-256 integrity in real-time.
+              Permanent immutable records log. Publicly viewable — click any record to verify byte-for-byte SHA-256 integrity in real-time.
             </p>
           </div>
-          <button id="btn-refresh-vault" class="btn btn-secondary btn-sm" type="button">
-            <svg class="btn-icon" viewBox="0 0 20 20" fill="currentColor">
-              <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd" />
-            </svg>
-            <span>Refresh Vault</span>
-          </button>
+          <div class="vault-header-actions">
+            <span id="vault-count-badge" class="badge badge-pending">0 records</span>
+            <button id="btn-refresh-vault" class="btn btn-secondary btn-sm" type="button">
+              <svg class="btn-icon" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clip-rule="evenodd" />
+              </svg>
+              <span>Refresh Vault</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Vault Search / Filter Bar -->
+        <div class="vault-search-bar mb-6">
+          <input id="vault-search-input" class="vault-search-input" type="search" placeholder="Filter by Case ID, classification result, or operator email (e.g. lit2025001)..." aria-label="Search evidence records">
         </div>
 
         <!-- Live Tamper Verification Banner -->
@@ -383,17 +420,23 @@
           
           <div class="report-grid">
             <div class="frames-column">
-              <div class="evidence-frames-grid">
+              <div class="evidence-frames-grid evidence-frames-grid-3">
                 <div class="frame-card">
-                  <span class="frame-caption">Frame 1: Baseline (t=0s)</span>
+                  <span class="frame-caption">Frame 1: Baseline</span>
                   <div class="frame-aspect">
                     <img id="vault-detail-frame1" class="evidence-thumbnail" alt="Vault Baseline Frame">
                   </div>
                 </div>
                 <div class="frame-card">
-                  <span class="frame-caption">Frame 2: Reacted (t=&Delta;t)</span>
+                  <span class="frame-caption">Frame 2: Reagent (t=0s)</span>
                   <div class="frame-aspect">
-                    <img id="vault-detail-frame2" class="evidence-thumbnail" alt="Vault Reacted Frame">
+                    <img id="vault-detail-frame2" class="evidence-thumbnail" alt="Vault Reagent Frame">
+                  </div>
+                </div>
+                <div class="frame-card">
+                  <span class="frame-caption">Frame 3: Reacted (t=5s)</span>
+                  <div class="frame-aspect">
+                    <img id="vault-detail-frame3" class="evidence-thumbnail" alt="Vault Reacted Frame">
                   </div>
                 </div>
               </div>
@@ -407,6 +450,10 @@
                 <div class="telemetry-row">
                   <span class="telemetry-key">GPS Location Fix</span>
                   <span id="vault-detail-gps" class="telemetry-val font-mono">&mdash;</span>
+                </div>
+                <div class="telemetry-row">
+                  <span class="telemetry-key">Submitted By</span>
+                  <span id="vault-detail-operator" class="telemetry-val font-mono">&mdash;</span>
                 </div>
                 <div class="telemetry-row">
                   <span class="telemetry-key">Classification Result</span>
@@ -430,6 +477,45 @@
       <p>NarcoTest Vision (NTV) &bull; IEEE-830 Compliant Cryptographic Evidence Architecture</p>
     </div>
   </footer>
+
+  <!-- Operator Login Modal (Required Only to Upload / Lock Evidence) -->
+  <div id="login-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <span class="badge-tag">Operator Authentication</span>
+          <h2 id="login-modal-title" class="modal-title">Sign In to Upload Evidence</h2>
+        </div>
+        <button id="btn-close-login" class="modal-close-btn" type="button" aria-label="Close login dialog">&times;</button>
+      </div>
+      <p class="modal-subtitle">
+        Viewing the website and Evidence Vault is open to everyone. Uploading and locking new field tests requires an authorized IIITL account.
+      </p>
+
+      <form id="login-form" class="login-form" novalidate>
+        <div class="form-group">
+          <label for="login-email" class="form-label">IIITL Email Address</label>
+          <input id="login-email" class="form-input font-mono" type="email" autocomplete="username" placeholder="lit2025001@iiitl.ac.in" required>
+          <span class="form-hint">Authorized accounts: lit2025001@iiitl.ac.in to lit2025059@iiitl.ac.in</span>
+        </div>
+
+        <div class="form-group">
+          <label for="login-password" class="form-label">Password</label>
+          <div class="password-input-wrap">
+            <input id="login-password" class="form-input font-mono" type="password" autocomplete="current-password" placeholder="Enter password" required>
+            <button id="btn-toggle-password" class="password-toggle-btn" type="button" aria-label="Show or hide password">Show</button>
+          </div>
+        </div>
+
+        <div id="login-error-alert" class="alert alert-danger hidden" role="alert"></div>
+
+        <div class="modal-actions">
+          <button id="btn-cancel-login" class="btn btn-secondary" type="button">Cancel</button>
+          <button id="btn-login-submit" class="btn btn-primary" type="submit">Sign In &amp; Continue</button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- Modular Scripts (Vanilla ES6, Zero Build Toolchain) -->
   <script type="module" src="colorMath.js"></script>
