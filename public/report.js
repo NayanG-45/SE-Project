@@ -145,7 +145,6 @@ function populateReport(record, verificationResult) {
   document.getElementById('table-delta-e').textContent = deltaE;
   document.getElementById('table-gps').textContent = `${gpsLat}, ${gpsLng}`;
   document.getElementById('table-timestamp').textContent = `${new Date(record.server_timestamp).toISOString()} (${new Date(record.server_timestamp).toUTCString()})`;
-  document.getElementById('table-uploaded-by').textContent = record.uploaded_by || 'anonymous';
   document.getElementById('table-stored-hash').textContent = verificationResult.stored_hash || record.sha256_hash;
   document.getElementById('table-computed-hash').textContent = verificationResult.computed_hash;
   
@@ -175,13 +174,12 @@ function generateNarrativeReport(record, verificationResult) {
   const timestampUTC = new Date(record.server_timestamp).toUTCString();
   const gpsLat = Number(record.gps_lat).toFixed(6);
   const gpsLng = Number(record.gps_lng).toFixed(6);
-  const uploadedBy = record.uploaded_by || 'anonymous';
   const deltaEPre = record.delta_e_pre !== undefined ? Number(record.delta_e_pre).toFixed(4) : '0.0000';
   const deltaE = Number(record.delta_e).toFixed(4);
   const resultStr = String(record.matched_result || '');
   const isVerified = verificationResult.status === 'VERIFIED';
 
-  let narrative = `On ${timestampUTC}, operator ${uploadedBy} initiated an automated three-stage optical colorimetric analysis under authoritative case identifier ${record.case_id} at geographic coordinates ${gpsLat}, ${gpsLng}. `;
+  let narrative = `On ${timestampUTC}, an automated three-stage optical colorimetric analysis was initiated under authoritative case identifier ${record.case_id} at geographic coordinates ${gpsLat}, ${gpsLng}. `;
 
   narrative += `The unreacted sample baseline (Frame 1) was captured and successfully verified against automated luminance and variance quality gate parameters prior to chemical reagent introduction. `;
 
