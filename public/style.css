@@ -1692,23 +1692,141 @@ code, pre {
   .vault-header-row {
     flex-direction: column;
     align-items: stretch;
+    gap: 0.75rem;
   }
 
-  .vault-header-row .btn {
+  .vault-header-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
     width: 100%;
+    min-width: 0;
   }
 
-  .evidence-frames-grid-3 {
+  .vault-header-row .btn,
+  .vault-search-bar,
+  .vault-search-input {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  #view-vault .view-container,
+  .vault-cards-grid,
+  .evidence-vault-card,
+  .vault-card-header,
+  .case-id-group,
+  .vault-badges-stack,
+  .vault-card-telemetry,
+  .telemetry-cell,
+  .verification-banner,
+  .hash-comparison-grid,
+  .hash-box,
+  #vault-case-detail,
+  .detail-header-row,
+  .frames-column,
+  .telemetry-column,
+  .evidence-frames-grid,
+  .evidence-frames-grid-3,
+  .frame-card {
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
+
+  .vault-cards-grid {
     grid-template-columns: 1fr;
   }
 
-  .vault-badges-stack {
-    align-items: flex-start;
+  .evidence-vault-card {
+    padding: 1rem;
+    overflow: hidden;
+    max-width: 100%;
   }
 
   .vault-card-header {
     flex-direction: column;
     align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+  }
+
+  .vault-badges-stack {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+
+  .vault-badges-stack .badge,
+  .evidence-vault-card .badge {
+    white-space: normal;
+    text-align: left;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .case-id-mono,
+  #vault-detail-case-id,
+  .telemetry-value,
+  .telemetry-val,
+  .verification-banner,
+  .hash-box,
+  .hash-box code {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .vault-card-telemetry {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .telemetry-cell.full-width {
+    grid-column: span 1;
+  }
+
+  .detail-header-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .telemetry-row {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+
+  .telemetry-val {
+    text-align: left;
+  }
+
+  .evidence-frames-grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .evidence-thumbnail {
+    width: 100%;
+    height: auto;
+  }
+
+  .vault-card-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.65rem;
+    width: 100%;
+  }
+
+  .vault-card-actions .btn,
+  .vault-card-actions .btn-view-report {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 0;
+    white-space: normal;
+    flex: none;
   }
 
   .telemetry-fix-box {
